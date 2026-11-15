@@ -51,13 +51,18 @@ const isPlayableVideoUrl = (value: unknown): value is string => {
   );
 };
 
-const findUrlInValue = (value: unknown, preferCloudinary: boolean): string | null => {
+// Ne parcourir que les objets « simples » : les DocumentReference / Timestamp Firestore
+// contiennent des références circulaires (boucle infinie => tout le fil plantait).
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype);
+
+const findUrlInValue = (value: unknown, preferCloudinary: boolean, depth = 0): string | null => {
   if (isPlayableVideoUrl(value)) {
     const url = value.trim();
     if (!preferCloudinary || url.includes('res.cloudinary.com')) return url;
   }
 
-  if (!value || typeof value !== 'object') return null;
+  if (!isPlainObject(value) || depth > 4) return null;
 
   const values = Array.isArray(value) ? value : Object.values(value);
   const fallbackUrls: string[] = [];
@@ -71,7 +76,7 @@ const findUrlInValue = (value: unknown, preferCloudinary: boolean): string | nul
     }
 
     if (item && typeof item === 'object') {
-      const nested = findUrlInValue(item, preferCloudinary);
+      const nested = findUrlInValue(item, preferCloudinary, depth + 1);
       if (nested) return nested;
     }
   }
@@ -94,6 +99,20 @@ const getVideoUrl = (data: Record<string, any>): string => {
   }
 
   return findUrlInValue(data, true) || '';
+};
+
+// Anciennes publications photo stockées comme « vidéo » (marquées par la migration Cloudinary).
+const isPhotoPost = (data: Record<string, any>, url: string): boolean =>
+  data?.mediaType === 'image' || url.includes('/image/upload/');
+
+// Un document mal formé ne doit jamais vider tout le fil.
+const safeGetVideoUrl = (data: Record<string, any>, path: string): string => {
+  try {
+    return getVideoUrl(data);
+  } catch (error) {
+    console.warn('Publication ignorée (format invalide):', path, error);
+    return '';
+  }
 };
 
 const getThumbnailUrl = (data: Record<string, any>, fallback = ''): string => {
@@ -185,7 +204,7 @@ export async function fetchVideoFeed(options?: {
       for (const docSnap of performancesSnap.docs) {
         const data = docSnap.data() as any;
 
-        const videoUrl = getVideoUrl(data);
+        const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;
 
         // Récupérer l'ID utilisateur depuis le chemin
@@ -221,7 +240,7 @@ export async function fetchVideoFeed(options?: {
             data.photoUrl ||
             data.post_photo ||
             '',
-          type: 'video',
+          type: isPhotoPost(data, videoUrl) ? 'photo' : 'video',
           url: videoUrl,
           thumbnail: getThumbnailUrl(data, '/assets/images/app_launcher_icon.png'),
           caption: data.caption || data.description || '',
@@ -251,7 +270,7 @@ export async function fetchVideoFeed(options?: {
       for (const docSnap of publicationSnap.docs) {
         const data = docSnap.data() as any;
 
-        const videoUrl = getVideoUrl(data);
+        const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;
 
         // Récupérer l'ID utilisateur depuis le chemin
@@ -299,7 +318,7 @@ export async function fetchVideoFeed(options?: {
             data.avatarUrl ||
             data.photoUrl ||
             '',
-          type: 'video',
+          type: isPhotoPost(data, videoUrl) ? 'photo' : 'video',
           url: videoUrl,
           thumbnail: getThumbnailUrl(data, data.post_photo || ''),
           caption: data.post_description || '',

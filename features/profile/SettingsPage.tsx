@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, Settings, Bell, Shield, User, Camera, Mic, MapPin, HardDrive, LogOut, Moon, Globe, Smartphone, Trophy, Info, Mail, FileText } from 'lucide-react';
+import { ChevronLeft, Settings, Bell, Shield, User, Camera, Mic, HardDrive, LogOut, Moon, Globe, Smartphone, Trophy, Info, Mail, FileText, Trash2 } from 'lucide-react';
 import { permissionService, PermissionType } from '../../services/permissionService';
 import { getFirebaseAuth, getFirestoreDb, useAuth } from '../../services/firebase';
-import { signOut } from 'firebase/auth';
-import { doc, setDoc } from 'firebase/firestore';
+import { deleteUser, signOut } from 'firebase/auth';
+import { collection, deleteDoc, doc, getDocs, serverTimestamp, setDoc } from 'firebase/firestore';
+import { PRIVACY_URL, SUPPORT_EMAIL, TERMS_URL } from '../../services/moderationService';
 import { AppSettings, loadAppSettings, saveAppSettings, AppTheme } from '../../services/appSettingsService';
 
 const SettingsPage: React.FC = () => {
@@ -80,6 +81,64 @@ const SettingsPage: React.FC = () => {
     setSavingPermission(null);
   };
 
+  const [deleting, setDeleting] = useState(false);
+
+  const openExternal = (url: string) => {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDeleteAccount = async () => {
+    const auth = getFirebaseAuth();
+    const user = auth.currentUser;
+    if (!user) {
+      navigate('/login');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'Supprimer définitivement votre compte ?\n\nVotre profil, vos vidéos, vos pronostics et vos points seront supprimés. Cette action est irréversible.'
+    );
+    if (!confirmed) return;
+
+    setDeleting(true);
+    const db = getFirestoreDb();
+    const uid = user.uid;
+
+    try {
+      // Trace la demande pour le nettoyage côté serveur (données restantes, médias Cloudinary).
+      await setDoc(doc(db, 'users', uid), { deletionRequested: true, deletionRequestedAt: serverTimestamp() }, { merge: true }).catch(() => undefined);
+
+      // Suppression des publications de l'utilisateur.
+      try {
+        const publications = await getDocs(collection(db, 'users', uid, 'publication'));
+        await Promise.all(publications.docs.map((item) => deleteDoc(item.ref)));
+      } catch (e) {
+        console.error('Suppression publications:', e);
+      }
+
+      // Suppression du compte d'authentification (doit être fait avant la fiche profil pour gérer la reconnexion).
+      await deleteUser(user);
+
+      await deleteDoc(doc(db, 'users', uid)).catch(() => undefined);
+      await deleteDoc(doc(db, 'user', uid)).catch(() => undefined);
+
+      localStorage.clear();
+      alert('Votre compte a été supprimé.');
+      navigate('/login');
+    } catch (e: any) {
+      console.error('Erreur suppression compte:', e);
+      if (e?.code === 'auth/requires-recent-login') {
+        alert('Pour des raisons de sécurité, reconnectez-vous puis relancez la suppression de votre compte.');
+        await signOut(auth).catch(() => undefined);
+        navigate('/login');
+      } else {
+        alert(`La suppression n'a pas pu aboutir. Réessayez ou écrivez à ${SUPPORT_EMAIL}.`);
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await signOut(getFirebaseAuth());
@@ -107,6 +166,17 @@ const SettingsPage: React.FC = () => {
         <Section title="Compte">
           <ActionRow icon={<User size={18} />} label="Modifier le profil" onClick={() => navigate('/profile/edit')} />
           <ActionRow icon={<Shield size={18} />} label="Sécurité du compte" subtitle="Email, accès, session" />
+          <button
+            onClick={handleDeleteAccount}
+            disabled={deleting}
+            className="w-full py-3 px-3 bg-red-500/10 rounded-2xl border border-red-500/30 flex items-start gap-3 text-left disabled:opacity-50"
+          >
+            <span className="text-red-400 mt-0.5"><Trash2 size={18} /></span>
+            <span className="flex-1">
+              <span className="block text-red-400 text-sm font-medium">{deleting ? 'Suppression en cours...' : 'Supprimer mon compte'}</span>
+              <span className="block text-white/40 text-xs">Supprime définitivement votre compte et vos données</span>
+            </span>
+          </button>
         </Section>
 
         <Section title="Notifications">
@@ -124,7 +194,6 @@ const SettingsPage: React.FC = () => {
           <PermissionRow icon={<Camera size={18} />} label="Caméra" status={permissionStates.camera} onGrant={() => requestPermission('camera')} busy={savingPermission === 'camera'} />
           <PermissionRow icon={<Mic size={18} />} label="Microphone" status={permissionStates.microphone} onGrant={() => requestPermission('microphone')} busy={savingPermission === 'microphone'} />
           <PermissionRow icon={<Bell size={18} />} label="Notifications système" status={permissionStates.notifications} onGrant={() => requestPermission('notifications')} busy={savingPermission === 'notifications'} />
-          <PermissionRow icon={<MapPin size={18} />} label="Localisation" status={permissionStates.location} onGrant={() => requestPermission('location')} busy={savingPermission === 'location'} />
           <PermissionRow icon={<HardDrive size={18} />} label="Stockage" status={permissionStates.storage} onGrant={() => requestPermission('storage')} busy={savingPermission === 'storage'} />
           <button onClick={resetPermissions} className="w-full mt-2 py-2 text-xs text-[#FF8A3C] border border-[#FF8A3C]/30 rounded-xl">
             Réinitialiser les permissions
@@ -149,9 +218,10 @@ const SettingsPage: React.FC = () => {
 
         <Section title="À propos de l'app">
           <ActionRow icon={<Info size={18} />} label="Choose-Me" subtitle="Plateforme de découverte et recrutement de talents sportifs." />
-          <ActionRow icon={<FileText size={18} />} label="Version" subtitle="Web App v1.0 - En développement actif" />
-          <ActionRow icon={<Shield size={18} />} label="Confidentialité & Conditions" subtitle="En cours de finalisation pour la mise en production." />
-          <ActionRow icon={<Mail size={18} />} label="Support" subtitle="support@choose-me.app" />
+          <ActionRow icon={<FileText size={18} />} label="Version" subtitle="1.0.0" />
+          <ActionRow icon={<Shield size={18} />} label="Politique de confidentialité" subtitle="choosemesport.com/confidentialite" onClick={() => openExternal(PRIVACY_URL)} />
+          <ActionRow icon={<FileText size={18} />} label="Conditions d'utilisation" subtitle="choosemesport.com/conditions" onClick={() => openExternal(TERMS_URL)} />
+          <ActionRow icon={<Mail size={18} />} label="Support" subtitle={SUPPORT_EMAIL} onClick={() => { window.location.href = `mailto:${SUPPORT_EMAIL}`; }} />
         </Section>
 
         <Section title="Session">

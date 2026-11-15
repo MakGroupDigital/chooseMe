@@ -45,3 +45,4 @@ ui-debug.log
 *.tmp
 *.temp
 .cache/
+scripts/migration-reports/

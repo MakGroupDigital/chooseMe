@@ -1,4 +1,5 @@
 import {
+  where,
   addDoc,
   arrayUnion,
   writeBatch,
@@ -212,7 +213,12 @@ export function listenUserConversations(
   callback: (items: ChatConversationSummary[]) => void
 ): () => void {
   const db = getFirestore(getFirebaseApp());
-  const conversationsRef = query(collection(db, 'conversations'), orderBy('updatedAt', 'desc'));
+  // Uniquement les conversations de l'utilisateur (exigé par les règles Firestore).
+  const conversationsRef = query(
+    collection(db, 'conversations'),
+    where('participants', 'array-contains', userId),
+    orderBy('updatedAt', 'desc')
+  );
 
   const unsub = onSnapshot(
     conversationsRef,

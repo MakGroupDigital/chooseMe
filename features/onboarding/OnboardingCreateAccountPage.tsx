@@ -1,12 +1,13 @@
 
 import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Mail, Lock, User, Phone, Globe, ChevronLeft } from 'lucide-react';
+import { Mail, Lock, User, Phone, Globe, ChevronLeft, Eye, EyeOff } from 'lucide-react';
 import Button from '../../components/Button';
 import { UserType } from '../../types';
 import { getFirebaseAuth, getFirestoreDb } from '../../services/firebase';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { savePrivateContact } from '../../services/privateContactService';
 import { getPhoneCountries } from '../../utils/phoneCountries';
 import { startGoogleAuth } from '../../services/googleAuthService';
 import { FIREBASE_NETWORK_ERROR_MESSAGE, isFirebaseNetworkError } from '../../utils/authErrors';
@@ -33,6 +34,8 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
   const [error, setError] = useState<string | null>(null);
   const [showCountryDropdown, setShowCountryDropdown] = useState(false);
   const [countrySearch, setCountrySearch] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const countries = useMemo(() => getPhoneCountries(), []);
   const selectedCountry = useMemo(() => 
@@ -50,10 +53,9 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
 
   const createUserProfile = async (uid: string, email: string, displayName: string, photoUrl?: string) => {
     const db = getFirestoreDb();
+    await savePrivateContact(uid, { email, phoneNumber: formData.phone });
     await setDoc(doc(db, 'users', uid), {
-      email: email.trim(),
       displayName: displayName.trim(),
-      phoneNumber: formData.phone.trim(),
       pays: formData.country,
       ...(selectedType ? { type: selectedType } : {}),
       needsProfileType: !selectedType,
@@ -79,8 +81,8 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
       return selectedType ? '/home' : '/onboarding/type';
     }
 
+    await savePrivateContact(uid, { email });
     const updateData: any = {
-      email: existing?.email || email.trim(),
       displayName: existing?.displayName || displayName.trim(),
       avatarUrl: existing?.avatarUrl || photoUrl || '',
       photoUrl: existing?.photoUrl || photoUrl || '',
@@ -295,13 +297,21 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
           <div className="relative">
             <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
             <input
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               required
               placeholder="••••••••"
-              className="w-full bg-[#0A0A0A] border border-white/5 rounded-2xl py-4 pl-12 pr-4 text-white focus:outline-none focus:border-[#19DB8A]"
+              className="w-full bg-[#0A0A0A] border border-white/5 rounded-2xl py-4 pl-12 pr-12 text-white focus:outline-none focus:border-[#19DB8A]"
               value={formData.password}
               onChange={(e) => setFormData({ ...formData, password: e.target.value })}
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((value) => !value)}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-white/35 transition hover:text-white"
+              aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+            >
+              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
           </div>
         </div>
 
@@ -310,13 +320,21 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
           <div className="relative">
             <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
             <input
-              type="password"
+              type={showConfirmPassword ? 'text' : 'password'}
               required
               placeholder="••••••••"
-              className="w-full bg-[#0A0A0A] border border-white/5 rounded-2xl py-4 pl-12 pr-4 text-white focus:outline-none focus:border-[#19DB8A]"
+              className="w-full bg-[#0A0A0A] border border-white/5 rounded-2xl py-4 pl-12 pr-12 text-white focus:outline-none focus:border-[#19DB8A]"
               value={formData.confirmPassword}
               onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
             />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword((value) => !value)}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-white/35 transition hover:text-white"
+              aria-label={showConfirmPassword ? 'Masquer la confirmation du mot de passe' : 'Afficher la confirmation du mot de passe'}
+            >
+              {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
           </div>
         </div>
 
@@ -327,7 +345,12 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
               checked={formData.terms}
               onChange={(e) => setFormData({ ...formData, terms: e.target.checked })}
            />
-           <span className="text-xs text-white/40">J'accepte les conditions générales d'utilisation.</span>
+           <span className="text-xs text-white/40">
+             J'accepte les{' '}
+             <a href="https://www.choosemesport.com/conditions" target="_blank" rel="noopener noreferrer" className="text-[#19DB8A] underline">conditions générales d'utilisation</a>
+             {' '}et la{' '}
+             <a href="https://www.choosemesport.com/confidentialite" target="_blank" rel="noopener noreferrer" className="text-[#19DB8A] underline">politique de confidentialité</a>.
+           </span>
         </div>
 
         {error && <p className="text-sm text-red-400">{error}</p>}

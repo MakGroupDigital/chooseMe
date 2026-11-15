@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Heart, UserPlus, UserCheck } from 'lucide-react';
+import { Bell, Heart, UserPlus, UserCheck, Flag } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { UserType, FeedPost, PostComment, PostCommentReply } from '../../types';
 import { fetchVideoFeed } from '../../services/feedService';
@@ -14,6 +14,8 @@ import { getFirestoreDb } from '../../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { loadAppSettings, SETTINGS_EVENT } from '../../services/appSettingsService';
 import { normalizeEngagementCount } from '../../utils/engagement';
+import ReportSheet from '../../components/ReportSheet';
+import { BLOCKED_EVENT, getBlockedUsers, syncBlockedUsers } from '../../services/moderationService';
 import '../../styles/likeButton.css';
 
 const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
@@ -45,6 +47,8 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
   const [isClearView, setIsClearView] = useState(false);
   const [likedBurstPostId, setLikedBurstPostId] = useState<string | null>(null);
   const likedBurstTimer = useRef<number | null>(null);
+  const [reportPost, setReportPost] = useState<FeedPost | null>(null);
+  const [blockedUsers, setBlockedUsers] = useState<Set<string>>(() => getBlockedUsers());
 
   const userId = currentUser?.uid || '';
 
@@ -156,18 +160,29 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
     loadCurrentUser();
   }, [userId]);
 
-  // Filtrer le feed selon l'onglet actif
+  // Synchroniser la liste des utilisateurs bloqués
   useEffect(() => {
+    const onBlockedChange = () => setBlockedUsers(getBlockedUsers());
+    window.addEventListener(BLOCKED_EVENT, onBlockedChange);
+    if (userId) {
+      void syncBlockedUsers(userId).then(setBlockedUsers);
+    }
+    return () => window.removeEventListener(BLOCKED_EVENT, onBlockedChange);
+  }, [userId]);
+
+  // Filtrer le feed selon l'onglet actif (et masquer les utilisateurs bloqués)
+  useEffect(() => {
+    const visibleVideos = allVideos.filter(video => !blockedUsers.has(video.userId));
     if (activeTab === 'all') {
-      setFeed(allVideos);
+      setFeed(visibleVideos);
     } else {
       // Filtrer uniquement les vidéos des utilisateurs suivis
-      const filteredVideos = allVideos.filter(video => 
+      const filteredVideos = visibleVideos.filter(video => 
         followingUsers.has(video.userId)
       );
       setFeed(filteredVideos);
     }
-  }, [activeTab, allVideos, followingUsers]);
+  }, [activeTab, allVideos, followingUsers, blockedUsers]);
 
   // Charger les réglages applicatifs qui impactent le feed
   useEffect(() => {
@@ -727,7 +742,15 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
             className="relative h-[100dvh] w-full flex-shrink-0 snap-start overflow-hidden bg-black"
             onClick={() => setIsClearView((prev) => !prev)}
           >
-            {/* Vidéo HTML5 en plein écran - lecture automatique sans poster */}
+            {post.type === 'photo' ? (
+              <img
+                src={post.url}
+                alt={post.caption || 'Publication'}
+                className="w-full h-full object-contain bg-black"
+                loading={index < 2 ? 'eager' : 'lazy'}
+              />
+            ) : (
+            /* Vidéo HTML5 en plein écran - lecture automatique sans poster */
             <video
               id={`video-${index}`}
               src={post.url}
@@ -771,8 +794,9 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
                 });
               }}
             />
+            )}
 
-            {videoErrors.has(post.id) && (
+            {post.type !== 'photo' && videoErrors.has(post.id) && (
               <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 px-6 text-center">
                 <div className="max-w-xs rounded-3xl border border-white/10 bg-black/55 p-5 backdrop-blur-xl">
                   <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
@@ -904,6 +928,16 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
                 <span className="mt-1 block h-5 min-w-8 text-center text-[12px] font-extrabold leading-5 text-white drop-shadow">
                   {normalizeEngagementCount(post.shares)}
                 </span>
+              </button>
+
+              <button
+                onClick={() => setReportPost(post)}
+                className="group flex flex-col items-center"
+                aria-label="Signaler ou bloquer"
+              >
+                <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-black/50 text-white/80 shadow-[0_14px_34px_rgba(0,0,0,0.4)] backdrop-blur-xl transition-all hover:bg-red-500/15 hover:text-red-400">
+                  <Flag size={18} />
+                </div>
               </button>
             </div>
 
@@ -1099,6 +1133,17 @@ const HomeChoosePage: React.FC<{ userType: UserType }> = ({ userType }) => {
           </div>
         </div>
       )}
+
+      <ReportSheet
+        open={!!reportPost}
+        onClose={() => setReportPost(null)}
+        reporterId={userId}
+        targetUserId={reportPost?.userId}
+        targetUserName={reportPost?.userName}
+        contentId={reportPost?.id}
+        contentPath={reportPost?.docPath}
+        contentUrl={reportPost?.url}
+      />
     </div>
   );
 };

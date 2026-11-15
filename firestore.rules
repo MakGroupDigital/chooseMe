@@ -1,0 +1,261 @@
+rules_version = '2';
+
+// Règles Firestore Choose-Me — phase 1 (15/11/2026)
+// Objectif : bloquer l'accès anonyme en écriture et les modifications abusives,
+// sans casser l'application actuelle (web, Android, ancienne app Flutter).
+// Phase 2 (même jour) : points/matchs côté serveur, messagerie et coordonnées privées.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Fonctions utilitaires ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMe(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function profileOf(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (profileOf(request.auth.uid).get('isAdmin', false) == true
+            || profileOf(request.auth.uid).get('role', '') == 'admin'
+            || profileOf(request.auth.uid).get('type', '') == 'admin');
+    }
+
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Seuls ces champs peuvent être modifiés sur le contenu d'un autre utilisateur
+    // (likes, partages, compteurs de commentaires, vues, réponses, lu/non lu).
+    function onlyEngagementFields() {
+      return changedKeys().hasOnly([
+        'likes', 'shares', 'comments', 'num_comments', 'num_votes',
+        'views', 'replyCount', 'updatedAt', 'updated_at'
+      ]);
+    }
+
+    // Champs de privilège qu'un utilisateur ne peut pas s'attribuer lui-même.
+    function noPrivilegeOnCreate() {
+      return request.resource.data.get('isAdmin', false) != true
+        && request.resource.data.get('role', '') != 'admin'
+        && request.resource.data.get('type', '') != 'admin';
+    }
+
+    function noPrivilegeChange() {
+      return !changedKeys().hasAny(['isAdmin', 'role', 'status', 'approved', 'approvedAt'])
+        && (request.resource.data.get('type', '') != 'admin'
+            || resource.data.get('type', '') == 'admin');
+    }
+
+    // ---------- Requêtes « collection group » du fil ----------
+    // Le fil lit toutes les publications et performances de tous les utilisateurs d'un coup.
+    match /{path=**}/publication/{id} {
+      allow read: if true;
+    }
+    match /{path=**}/performances/{id} {
+      allow read: if true;
+    }
+    // Tableau de bord admin : lecture groupée des coordonnées privées
+    match /{path=**}/private/{id} {
+      allow read: if isAdmin();
+    }
+
+    // ---------- Profils (nouvelle structure) ----------
+    match /users/{uid} {
+      allow read: if true;
+      allow create: if isAdmin() || (isMe(uid) && noPrivilegeOnCreate());
+      allow update: if isAdmin()
+        || (isMe(uid) && noPrivilegeChange())
+        // Abonnement / désabonnement : un autre utilisateur ne touche qu'à « followers »
+        || (signedIn() && changedKeys().hasOnly(['followers']));
+      allow delete: if isMe(uid) || isAdmin();
+
+      // performances, publication, notifications…
+      match /{coll}/{docId} {
+        // « private » = coordonnées (e-mail, téléphone) : propriétaire et admins uniquement
+        allow read: if coll != 'private' || isMe(uid) || isAdmin();
+        allow create: if isMe(uid) || isAdmin()
+          || (signedIn() && coll == 'notifications');
+        allow update: if isMe(uid) || isAdmin()
+          || (signedIn() && coll != 'private' && onlyEngagementFields());
+        allow delete: if isMe(uid) || isAdmin();
+
+        // commentaires et réponses
+        match /{subColl}/{subId}/{rest=**} {
+          allow read: if true;
+          allow create: if signedIn();
+          allow update: if isMe(uid) || isAdmin()
+            || (signedIn() && (onlyEngagementFields()
+                || resource.data.get('userId', '') == request.auth.uid));
+          allow delete: if isMe(uid) || isAdmin()
+            || (signedIn() && resource.data.get('userId', '') == request.auth.uid);
+        }
+      }
+    }
+
+    // ---------- Profils (ancienne structure Flutter) ----------
+    match /user/{uid} {
+      allow read: if true;
+      allow create: if isAdmin() || (isMe(uid) && noPrivilegeOnCreate());
+      allow update: if isAdmin()
+        || (isMe(uid) && noPrivilegeChange())
+        || (signedIn() && changedKeys().hasOnly(['followers']));
+      allow delete: if isMe(uid) || isAdmin();
+
+      match /{coll}/{docId} {
+        // « private » = coordonnées (e-mail, téléphone) : propriétaire et admins uniquement
+        allow read: if coll != 'private' || isMe(uid) || isAdmin();
+        allow create: if isMe(uid) || isAdmin()
+          || (signedIn() && coll == 'notifications');
+        allow update: if isMe(uid) || isAdmin()
+          || (signedIn() && coll != 'private' && onlyEngagementFields());
+        allow delete: if isMe(uid) || isAdmin();
+
+        match /{subColl}/{subId}/{rest=**} {
+          allow read: if true;
+          allow create: if signedIn();
+          allow update: if isMe(uid) || isAdmin()
+            || (signedIn() && (onlyEngagementFields()
+                || resource.data.get('userId', '') == request.auth.uid));
+          allow delete: if isMe(uid) || isAdmin()
+            || (signedIn() && resource.data.get('userId', '') == request.auth.uid);
+        }
+      }
+    }
+
+    // ---------- Presse ----------
+    match /reportage/{id} {
+      allow read: if true;
+      allow create: if signedIn();
+      allow update: if isAdmin()
+        || (signedIn() && resource.data.get('reporterId', '') == request.auth.uid)
+        || (signedIn() && onlyEngagementFields());
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.get('reporterId', '') == request.auth.uid);
+
+      match /{subColl}/{subId}/{rest=**} {
+        allow read: if true;
+        allow create: if signedIn();
+        allow update: if isAdmin() || (signedIn() && (onlyEngagementFields()
+          || resource.data.get('userId', '') == request.auth.uid));
+        allow delete: if isAdmin()
+          || (signedIn() && resource.data.get('userId', '') == request.auth.uid);
+      }
+    }
+
+    // ---------- Matchs et pronostics ----------
+    // Synchronisation des matchs et règlement des pronostics : Cloud Functions uniquement
+    // (functions/matches.js, Admin SDK). Les téléphones ne font que lire.
+    function myUserRef() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    match /matches/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /pronostics/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.get('user_id', '') == request.auth.uid
+        && request.resource.data.get('status', '') == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    match /adminPredictions/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Wallet ----------
+    // Les points sont crédités et débités uniquement par les Cloud Functions.
+    match /wallets/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.get('user_ref', null) == myUserRef());
+      // L'appli peut seulement créer son propre wallet vide (0 point).
+      allow create: if signedIn()
+        && request.resource.data.get('user_ref', null) == myUserRef()
+        && request.resource.data.get('points', -1) == 0;
+      allow update, delete: if isAdmin();
+    }
+
+    match /transactions/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.get('user_ref', null) == myUserRef());
+      allow write: if isAdmin();
+    }
+
+    match /withdrawals/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.get('user_ref', null) == myUserRef());
+      allow create: if signedIn()
+        && request.resource.data.get('user_ref', null) == myUserRef()
+        && request.resource.data.get('status', '') == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- Messagerie ----------
+    // Lecture réservée aux participants (l'appli filtre sur « participants »).
+    function isParticipant(conversationId) {
+      return signedIn() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.get('participants', []);
+    }
+
+    match /conversations/{conversationId} {
+      // resource == null : vérifier si une conversation existe avant de la créer
+      allow read: if isAdmin()
+        // L'identifiant d'une conversation est « uidA_uidB » (trié) : on vérifie d'abord qu'il contient mon uid.
+        || (signedIn() && (conversationId.split('_').hasAny([request.auth.uid])
+            || (resource != null && request.auth.uid in resource.data.get('participants', []))));
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.get('participants', []);
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid in resource.data.get('participants', []));
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || isParticipant(conversationId);
+        allow create, update: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.get('participants', []);
+        allow delete: if isAdmin()
+          || (signedIn() && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.get('participants', []));
+      }
+    }
+
+    // ---------- Modération et support ----------
+    match /reports/{id} {
+      allow create: if signedIn();
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /supportTickets/{id} {
+      allow create: if signedIn();
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /partnerships/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Autres collections (anciennes ou non répertoriées) ----------
+    // Accès réservé aux utilisateurs connectés, pour ne pas casser d'anciens usages.
+    match /{coll}/{document=**} {
+      allow read: if signedIn() && !(coll in [
+        'users', 'user', 'reportage', 'matches', 'pronostics', 'adminPredictions',
+        'wallets', 'transactions', 'withdrawals', 'conversations', 'reports',
+        'supportTickets', 'partnerships'
+      ]);
+      allow write: if signedIn() && !(coll in [
+        'users', 'user', 'reportage', 'matches', 'pronostics', 'adminPredictions',
+        'wallets', 'transactions', 'withdrawals', 'conversations', 'reports',
+        'supportTickets', 'partnerships'
+      ]);
+    }
+  }
+}

@@ -2,6 +2,8 @@ import React, { useRef, useState, useEffect } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, MoreVertical, Share2, Download, Flag } from 'lucide-react';
 import LikeButton from './LikeButton';
 import { useLike } from '../hooks/useLike';
+import ReportSheet from './ReportSheet';
+import { useAuth } from '../services/firebase';
 
 interface CustomVideoPlayerProps {
   src: string;
@@ -42,6 +44,8 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const [showControls, setShowControls] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const { currentUser } = useAuth();
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Hook pour gérer les likes
@@ -343,9 +347,8 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   };
 
   const handleReport = () => {
-    // TODO: Implémenter la fonctionnalité de signalement
-    alert('Fonctionnalité de signalement à venir');
     setShowMenu(false);
+    setShowReport(true);
   };
 
   return (
@@ -537,6 +540,16 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           </p>
         </div>
       )}
+
+      <ReportSheet
+        open={showReport}
+        onClose={() => setShowReport(false)}
+        reporterId={currentUser?.uid || ''}
+        targetUserId={userId}
+        contentId={videoId}
+        contentPath={postDocPath}
+        contentUrl={src}
+      />
     </div>
   );
 };

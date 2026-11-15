@@ -1,13 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, ImagePlus, Newspaper, Send, Video, X } from 'lucide-react';
 import { UserProfile } from '../../../types';
-import { createPressContent, type PressContentKind } from '../../../services/reportageService';
+import { PRESS_CONTENT_CATEGORIES, createPressContent, type PressContentKind } from '../../../services/reportageService';
 
 interface PressDashboardProps {
   user: UserProfile;
 }
 
-const categories = ['Sport', 'Interview', 'Transferts', 'Équipes', 'Formation', 'Opinion'];
+const categories = [...PRESS_CONTENT_CATEGORIES];
+
+const getPublicationErrorMessage = (error: unknown): string => {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message;
+  }
+
+  return 'Publication impossible pour le moment. Vérifiez le média puis réessayez.';
+};
 
 const PressDashboard: React.FC<PressDashboardProps> = ({ user }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -97,7 +105,7 @@ const PressDashboard: React.FC<PressDashboardProps> = ({ user }) => {
       setSuccess(kind === 'article' ? 'Article publié.' : 'Reportage publié.');
     } catch (err) {
       console.error('Publication presse impossible:', err);
-      setError('Publication impossible pour le moment. Vérifiez le média puis réessayez.');
+      setError(getPublicationErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

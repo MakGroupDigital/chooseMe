@@ -201,17 +201,26 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     safeGetDocs(query(collection(db, 'adminPredictions'), limit(80)))
   ]);
 
+  // Coordonnées privées (users/{uid}/private/contact) : lisibles par les admins uniquement.
+  const privateContacts = new Map<string, any>();
+  const privateSnap = await safeGetDocs(collectionGroup(db, 'private'));
+  privateSnap?.docs.forEach((docSnap: any) => {
+    const ownerId = docSnap.ref.parent.parent?.id;
+    if (ownerId && docSnap.id === 'contact') privateContacts.set(ownerId, docSnap.data());
+  });
+
   const usersById = new Map<string, AdminUser>();
   const collectUsers = (snap: any, source: 'users' | 'user') => {
     snap?.docs.forEach((docSnap: any) => {
       const data = docSnap.data() as any;
       const id = String(data?.uid || data?.userId || docSnap.id);
       if (usersById.has(id) && source === 'user') return;
+      const contact = privateContacts.get(id) || privateContacts.get(docSnap.id) || {};
 
       usersById.set(id, {
         id,
         source,
-        email: getString(data?.email, data?.mail),
+        email: getString(contact?.email, data?.email, data?.mail),
         displayName: getString(data?.displayName, data?.display_name, data?.userName, data?.username, data?.nom, data?.name, data?.email, 'Utilisateur'),
         type: normalizeUserType(data?.type ?? data?.accountType ?? data?.profileType),
         country: getString(data?.country, data?.pays),

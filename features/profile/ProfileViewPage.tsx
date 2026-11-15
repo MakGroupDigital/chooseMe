@@ -1,17 +1,27 @@
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit2, MapPin, Share2, Award, Activity, BrainCircuit, Trophy, MessageSquare, UserPlus, Check, AlertCircle, Users, Plus, LogOut, Settings, Trash2, Save, X, Newspaper, FileText, PlayCircle } from 'lucide-react';
+import { Edit2, MapPin, Share2, Award, Activity, BrainCircuit, Trophy, MessageSquare, UserPlus, Check, AlertCircle, Users, Plus, LogOut, Settings, Trash2, Save, X, Newspaper, FileText, PlayCircle, ImagePlus } from 'lucide-react';
 import { UserProfile, UserType } from '../../types';
 import Button from '../../components/Button';
 import CustomVideoPlayer from '../../components/CustomVideoPlayer';
 import { getTalentInsight } from '../../services/geminiService';
 import { getFollowers, getFollowing } from '../../services/followService';
 import { deletePerformanceVideo, listenToPerformanceVideos, updatePerformanceVideo } from '../../services/performanceService';
-import { fetchReportages, type ReportageItem } from '../../services/reportageService';
+import { PRESS_CONTENT_CATEGORIES, deletePressContent, fetchReportages, updatePressContent, type PressContentKind, type ReportageItem } from '../../services/reportageService';
 import { shareProfile, sharePerformanceVideo } from '../../services/shareService';
 import { getFirebaseAuth } from '../../services/firebase';
 import { signOut } from 'firebase/auth';
+
+type PressEditState = {
+  id: string;
+  title: string;
+  detail: string;
+  category: string;
+  kind: PressContentKind;
+  mediaFile: File | null;
+  removeMedia: boolean;
+};
 
 const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const navigate = useNavigate();
@@ -28,6 +38,10 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const [editingVideo, setEditingVideo] = useState<{ id: string; title: string; caption: string } | null>(null);
   const [videoActionLoading, setVideoActionLoading] = useState<string | null>(null);
   const [videoActionError, setVideoActionError] = useState<string | null>(null);
+  const [editingPressItem, setEditingPressItem] = useState<PressEditState | null>(null);
+  const [pressMediaPreview, setPressMediaPreview] = useState('');
+  const [pressActionLoading, setPressActionLoading] = useState<string | null>(null);
+  const [pressActionError, setPressActionError] = useState<string | null>(null);
 
   // Pour l'instant, on considère que la page affiche toujours le profil connecté
   const viewerType = user.type;
@@ -133,6 +147,20 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
     void loadPressItems();
   }, [isPressAccount, user.displayName, user.uid]);
 
+  useEffect(() => {
+    if (!editingPressItem?.mediaFile) {
+      setPressMediaPreview('');
+      return;
+    }
+
+    const nextPreview = URL.createObjectURL(editingPressItem.mediaFile);
+    setPressMediaPreview(nextPreview);
+
+    return () => {
+      URL.revokeObjectURL(nextPreview);
+    };
+  }, [editingPressItem?.mediaFile]);
+
   // Fonction de partage du profil
   const handleShareProfile = () => {
     shareProfile(user.displayName, user.uid, user.type, user.stats);
@@ -197,6 +225,100 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
       setVideoActionError('Impossible de supprimer la vidéo pour le moment.');
     } finally {
       setVideoActionLoading(null);
+    }
+  };
+
+  const handleStartEditPressItem = (item: ReportageItem) => {
+    setPressActionError(null);
+    setEditingPressItem({
+      id: item.id,
+      title: item.title || '',
+      detail: item.detail || '',
+      category: item.category || 'Sport',
+      kind: item.kind || 'reportage',
+      mediaFile: null,
+      removeMedia: false
+    });
+  };
+
+  const handlePressMediaChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] || null;
+    setPressActionError(null);
+
+    if (!file) return;
+
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+      setPressActionError('Ajoutez une photo ou une vidéo.');
+      event.target.value = '';
+      return;
+    }
+
+    if (file.size > 500 * 1024 * 1024) {
+      setPressActionError('Le média ne doit pas dépasser 500MB.');
+      event.target.value = '';
+      return;
+    }
+
+    setEditingPressItem((prev) => prev ? { ...prev, mediaFile: file, removeMedia: false } : prev);
+  };
+
+  const handleSavePressItem = async (item: ReportageItem) => {
+    if (!editingPressItem || editingPressItem.id !== item.id) return;
+
+    if (!editingPressItem.title.trim()) {
+      setPressActionError('Ajoutez un titre.');
+      return;
+    }
+
+    if (!editingPressItem.detail.trim()) {
+      setPressActionError('Ajoutez le texte ou la description.');
+      return;
+    }
+
+    setPressActionLoading(item.id);
+    setPressActionError(null);
+
+    try {
+      await updatePressContent({
+        item,
+        authorId: user.uid,
+        title: editingPressItem.title,
+        detail: editingPressItem.detail,
+        kind: editingPressItem.kind,
+        category: editingPressItem.category,
+        mediaFile: editingPressItem.mediaFile,
+        removeMedia: editingPressItem.removeMedia
+      });
+
+      const items = await fetchReportages();
+      setPressItems(items.filter((entry) => entry.reporterId === user.uid || entry.reporter === user.displayName));
+      setEditingPressItem(null);
+    } catch (error) {
+      console.error(error);
+      setPressActionError('Impossible de modifier cette publication pour le moment.');
+    } finally {
+      setPressActionLoading(null);
+    }
+  };
+
+  const handleDeletePressItem = async (item: ReportageItem) => {
+    const confirmed = window.confirm('Supprimer définitivement cette publication presse ?');
+    if (!confirmed) return;
+
+    setPressActionLoading(item.id);
+    setPressActionError(null);
+
+    try {
+      await deletePressContent(item);
+      setPressItems((prev) => prev.filter((entry) => entry.id !== item.id));
+      if (editingPressItem?.id === item.id) {
+        setEditingPressItem(null);
+      }
+    } catch (error) {
+      console.error(error);
+      setPressActionError('Impossible de supprimer cette publication pour le moment.');
+    } finally {
+      setPressActionLoading(null);
     }
   };
 
@@ -622,51 +744,182 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3">
+                {pressActionError && (
+                  <div className="rounded-2xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                    {pressActionError}
+                  </div>
+                )}
                 {pressItems.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => navigate(`/explorer/reportage/${item.id}`, { state: { reportage: item } })}
                     className="overflow-hidden rounded-3xl border border-white/5 bg-[#0A0A0A] text-left shadow-xl transition-colors hover:border-[#19DB8A]/30"
                   >
-                    <div className="relative aspect-[16/9] overflow-hidden bg-white/[0.03]">
-                      {item.mediaType === 'video' && item.videoUrl ? (
-                        <>
-                          {item.thumbnailUrl ? (
-                            <img src={item.thumbnailUrl} alt={item.title} className="h-full w-full object-cover" />
-                          ) : (
-                            <video src={item.videoUrl} muted playsInline className="h-full w-full object-cover" />
-                          )}
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/25">
-                            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md">
-                              <PlayCircle size={25} />
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/explorer/reportage/${item.id}`, { state: { reportage: item } })}
+                      className="block w-full text-left"
+                    >
+                      <div className="relative aspect-[16/9] overflow-hidden bg-white/[0.03]">
+                        {item.mediaType === 'video' && item.videoUrl ? (
+                          <>
+                            {item.thumbnailUrl ? (
+                              <img src={item.thumbnailUrl} alt={item.title} className="h-full w-full object-cover" />
+                            ) : (
+                              <video src={item.videoUrl} muted playsInline className="h-full w-full object-cover" />
+                            )}
+                            <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+                              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md">
+                                <PlayCircle size={25} />
+                              </div>
                             </div>
+                          </>
+                        ) : item.imageUrl ? (
+                          <img src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#101010] to-[#151515]">
+                            <FileText size={42} className="text-white/18" />
                           </div>
-                        </>
-                      ) : item.imageUrl ? (
-                        <img src={item.imageUrl} alt={item.title} className="h-full w-full object-cover" />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#101010] to-[#151515]">
-                          <FileText size={42} className="text-white/18" />
+                        )}
+                        <span className="absolute left-3 top-3 rounded-full bg-black/65 px-3 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-[#19DB8A] backdrop-blur-md">
+                          {item.kind === 'article' ? 'Article' : 'Reportage'}
+                        </span>
+                      </div>
+                      <div className="space-y-2 p-4">
+                        <div className="flex items-center justify-between gap-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/35">
+                          <span>{item.category || 'Sport'}</span>
+                          {item.date && <span>{item.date}</span>}
                         </div>
-                      )}
-                      <span className="absolute left-3 top-3 rounded-full bg-black/65 px-3 py-1 text-[10px] font-black uppercase tracking-[0.16em] text-[#19DB8A] backdrop-blur-md">
-                        {item.kind === 'article' ? 'Article' : 'Reportage'}
-                      </span>
-                    </div>
-                    <div className="space-y-2 p-4">
-                      <div className="flex items-center justify-between gap-3 text-[10px] font-bold uppercase tracking-[0.16em] text-white/35">
-                        <span>{item.category || 'Sport'}</span>
-                        {item.date && <span>{item.date}</span>}
+                        <h4 className="line-clamp-2 text-base font-bold leading-snug text-white">{item.title}</h4>
+                        {item.detail && <p className="line-clamp-2 text-sm leading-relaxed text-white/55">{item.detail}</p>}
+                        <div className="flex items-center gap-3 text-xs font-bold text-white/45">
+                          <span>{item.likes.toLocaleString()} likes</span>
+                          <span>{item.shares.toLocaleString()} partages</span>
+                        </div>
                       </div>
-                      <h4 className="line-clamp-2 text-base font-bold leading-snug text-white">{item.title}</h4>
-                      {item.detail && <p className="line-clamp-2 text-sm leading-relaxed text-white/55">{item.detail}</p>}
-                      <div className="flex items-center gap-3 text-xs font-bold text-white/45">
-                        <span>{item.likes.toLocaleString()} likes</span>
-                        <span>{item.shares.toLocaleString()} partages</span>
+                    </button>
+
+                    {isOwnProfile && (
+                      <div className="flex gap-2 border-t border-white/5 p-3">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditPressItem(item)}
+                          disabled={pressActionLoading === item.id}
+                          className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-white/10 px-3 py-2 text-xs font-bold text-white/75 transition-colors hover:border-[#19DB8A]/40 hover:text-[#19DB8A] disabled:opacity-60"
+                        >
+                          <Edit2 size={14} />
+                          Modifier
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePressItem(item)}
+                          disabled={pressActionLoading === item.id}
+                          className="flex items-center justify-center gap-2 rounded-2xl border border-red-400/25 px-3 py-2 text-xs font-bold text-red-300 transition-colors hover:bg-red-500/10 disabled:opacity-60"
+                        >
+                          <Trash2 size={14} />
+                          Supprimer
+                        </button>
                       </div>
-                    </div>
-                  </button>
+                    )}
+
+                    {editingPressItem?.id === item.id && (
+                      <div className="space-y-3 border-t border-white/5 p-4">
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPressItem((prev) => prev ? { ...prev, kind: 'article' } : prev)}
+                            className={`rounded-2xl border px-3 py-2 text-xs font-bold ${editingPressItem.kind === 'article' ? 'border-[#19DB8A] bg-[#19DB8A] text-black' : 'border-white/10 text-white/55'}`}
+                          >
+                            Article
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPressItem((prev) => prev ? { ...prev, kind: 'reportage' } : prev)}
+                            className={`rounded-2xl border px-3 py-2 text-xs font-bold ${editingPressItem.kind === 'reportage' ? 'border-[#19DB8A] bg-[#19DB8A] text-black' : 'border-white/10 text-white/55'}`}
+                          >
+                            Reportage
+                          </button>
+                        </div>
+                        <input
+                          value={editingPressItem.title}
+                          onChange={(event) => setEditingPressItem((prev) => prev ? { ...prev, title: event.target.value } : prev)}
+                          placeholder="Titre"
+                          className="w-full rounded-2xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white placeholder-white/35 outline-none focus:border-[#19DB8A]"
+                        />
+                        <select
+                          value={editingPressItem.category}
+                          onChange={(event) => setEditingPressItem((prev) => prev ? { ...prev, category: event.target.value } : prev)}
+                          className="w-full rounded-2xl border border-white/10 bg-black px-3 py-2.5 text-sm text-white outline-none focus:border-[#19DB8A]"
+                        >
+                          {PRESS_CONTENT_CATEGORIES.map((category) => (
+                            <option key={category} value={category}>{category}</option>
+                          ))}
+                        </select>
+                        <textarea
+                          value={editingPressItem.detail}
+                          onChange={(event) => setEditingPressItem((prev) => prev ? { ...prev, detail: event.target.value } : prev)}
+                          placeholder="Texte ou description"
+                          rows={5}
+                          className="w-full resize-none rounded-2xl border border-white/10 bg-black/35 px-3 py-2.5 text-sm text-white placeholder-white/35 outline-none focus:border-[#19DB8A]"
+                        />
+
+                        <div className="rounded-2xl border border-white/10 bg-black/25 p-3">
+                          <div className="mb-3 flex items-center justify-between gap-3">
+                            <span className="text-xs font-bold uppercase tracking-[0.16em] text-white/40">Photo / vidéo</span>
+                            {(item.mediaUrl || editingPressItem.mediaFile) && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPressItem((prev) => prev ? { ...prev, mediaFile: null, removeMedia: true } : prev)}
+                                className="text-xs font-bold text-red-300"
+                              >
+                                Retirer
+                              </button>
+                            )}
+                          </div>
+                          {pressMediaPreview ? (
+                            editingPressItem.mediaFile?.type.startsWith('video/') ? (
+                              <video src={pressMediaPreview} controls className="mb-3 h-44 w-full rounded-xl bg-black object-contain" />
+                            ) : (
+                              <img src={pressMediaPreview} className="mb-3 h-44 w-full rounded-xl object-cover" />
+                            )
+                          ) : !editingPressItem.removeMedia && item.mediaUrl ? (
+                            item.mediaType === 'video' ? (
+                              <video src={item.videoUrl} controls className="mb-3 h-44 w-full rounded-xl bg-black object-contain" />
+                            ) : (
+                              <img src={item.imageUrl} className="mb-3 h-44 w-full rounded-xl object-cover" />
+                            )
+                          ) : (
+                            <div className="mb-3 flex h-28 items-center justify-center rounded-xl bg-white/5 text-xs text-white/35">
+                              Aucun média
+                            </div>
+                          )}
+                          <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-white/15 px-3 py-3 text-xs font-bold text-white/60">
+                            <ImagePlus size={15} />
+                            Changer la photo ou vidéo
+                            <input type="file" accept="image/*,video/*" onChange={handlePressMediaChange} className="hidden" />
+                          </label>
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleSavePressItem(item)}
+                            disabled={pressActionLoading === item.id}
+                            className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#19DB8A] px-3 py-3 text-xs font-black uppercase tracking-[0.1em] text-black disabled:opacity-60"
+                          >
+                            <Save size={15} />
+                            Enregistrer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPressItem(null)}
+                            className="flex items-center justify-center rounded-2xl border border-white/10 px-3 py-3 text-white/70"
+                          >
+                            <X size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             )}

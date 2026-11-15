@@ -36,6 +36,7 @@ import { UserType, UserProfile } from './types';
 import { getFirebaseAuth, getFirestoreDb } from './services/firebase';
 import { onAuthStateChanged, type Unsubscribe, type User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { savePrivateContact, withoutPrivateContact } from './services/privateContactService';
 import { usePermissions } from './hooks/usePermissions';
 import { applyLanguage, applyTheme, loadAppSettings, SETTINGS_EVENT } from './services/appSettingsService';
 import { ensureBrowserNotificationPermission, listenUserNotifications, notifyBrowser } from './services/notificationService';
@@ -160,8 +161,12 @@ const App: React.FC = () => {
                 data = legacySnap.data() as any | undefined;
 
                 if (data) {
+                  void savePrivateContact(fbUser.uid, {
+                    email: data.email || data.mail || fbUser.email || '',
+                    phoneNumber: data.phoneNumber || data.phone_number || data.phone || ''
+                  });
                   void setDoc(usersDocRef, {
-                    ...data,
+                    ...withoutPrivateContact(data),
                     migratedFrom: 'user',
                     updatedAt: serverTimestamp()
                   }, { merge: true }).catch((error) => {
@@ -184,8 +189,9 @@ const App: React.FC = () => {
                 };
 
                 try {
+                  void savePrivateContact(fbUser.uid, { email: fbUser.email || '' });
                   await setDoc(usersDocRef, {
-                    ...data,
+                    ...withoutPrivateContact(data),
                     createdAt: serverTimestamp(),
                     updatedAt: serverTimestamp()
                   }, { merge: true });
@@ -301,13 +307,15 @@ const App: React.FC = () => {
   if (loading) return <SplashPage />;
 
   const hideNavOn = ['/onboarding', '/login', '/onboarding/type', '/onboarding/register', '/splash', '/create-content', '/video-description', '/record-performance', '/settings', '/settings/become-athlete'];
-  const hideNavByPrefix: string[] = ['/admin'];
+  const hideNavByPrefix: string[] = [];
+  const isOnboardingPath = location.pathname === '/onboarding' || location.pathname.startsWith('/onboarding/');
   const showNav =
     Boolean(user) &&
     !hideNavOn.includes(location.pathname) &&
     !hideNavByPrefix.some((prefix) => location.pathname.startsWith(prefix)) &&
     location.pathname !== '/' &&
     !feedClearView;
+  const navigationUserType = user && isAdminProfile(user) ? UserType.ADMIN : user?.type;
 
   const RequireAuth: React.FC<{ children: React.ReactNode; allowIncompleteProfile?: boolean }> = ({ children, allowIncompleteProfile = false }) => {
     if (!user) return <Navigate to="/login" replace />;
@@ -322,7 +330,7 @@ const App: React.FC = () => {
   };
 
   return (
-    <DeviceMockup showNav={showNav} userType={user?.type}>
+    <DeviceMockup showNav={showNav} userType={navigationUserType}>
       {currentPermission && (
         <PermissionModal
           isOpen={isModalOpen}
@@ -347,7 +355,7 @@ const App: React.FC = () => {
         <Route path="/dashboard/press" element={<RequireAuth>{user ? <PressDashboard user={user} /> : null}</RequireAuth>} />
         <Route path="/explorer" element={<RequireAuth><ExplorerPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
         <Route path="/explorer/reportage/:id" element={<ReportageDetailPage />} />
-        <Route path="/create-content" element={<RequireAuth>{user?.type === UserType.PRESS ? <Navigate to="/dashboard/press" replace /> : <CreateContentPage userType={user?.type || UserType.VISITOR} />}</RequireAuth>} />
+        <Route path="/create-content" element={<RequireAuth>{!isAdminProfile(user) && user?.type === UserType.PRESS ? <Navigate to="/dashboard/press" replace /> : <CreateContentPage userType={navigationUserType || UserType.VISITOR} />}</RequireAuth>} />
         <Route path="/video-description" element={<RequireAuth><VideoDescriptionPage /></RequireAuth>} />
         <Route path="/record-performance" element={<RequireAuth><PerformanceRecordingPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
         <Route path="/live-match" element={<LiveMatchesPage />} />
@@ -367,7 +375,7 @@ const App: React.FC = () => {
         
         <Route path="*" element={<Navigate to={user ? '/home' : '/onboarding'} replace />} />
       </Routes>
-      <PwaInstallBanner hasBottomNav={showNav} />
+      <PwaInstallBanner hasBottomNav={showNav} isOnboarding={isOnboardingPath} />
     </DeviceMockup>
   );
 };

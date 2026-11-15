@@ -44,17 +44,60 @@ const upload = multer({
 
 app.use(express.json({ limit: '1mb' }));
 
-const configureCloudinary = () => {
+const getCloudinaryConfig = () => {
   const cloudinaryUrl = process.env.CLOUDINARY_URL;
-  if (!cloudinaryUrl) return false;
 
-  const match = cloudinaryUrl.match(/^cloudinary:\/\/<?([^:>]+)>?:<?([^@>]+)>?@(.+)$/);
-  if (!match) return false;
+  if (cloudinaryUrl) {
+    const match = cloudinaryUrl.match(/^cloudinary:\/\/<?([^:>]+)>?:<?([^@>]+)>?@(.+)$/);
+    if (match) {
+      return {
+        api_key: match[1],
+        api_secret: match[2],
+        cloud_name: match[3],
+        mode: 'url'
+      };
+    }
+  }
+
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD || process.env.CLOUD_NAME;
+  const apiKey = process.env.CLOUDINARY_API_KEY;
+  const apiSecret = process.env.CLOUDINARY_API_SECRET;
+
+  if (cloudName && apiKey && apiSecret) {
+    return {
+      api_key: apiKey,
+      api_secret: apiSecret,
+      cloud_name: cloudName,
+      mode: 'split'
+    };
+  }
+
+  return null;
+};
+
+const cloudinaryNotConfiguredPayload = {
+  error: 'Cloudinary is not configured on the server',
+  detail: 'Set CLOUDINARY_URL or CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET in the production server environment.'
+};
+
+app.get('/api/health', (_req, res) => {
+  const cloudinaryConfig = getCloudinaryConfig();
+  res.json({
+    ok: true,
+    service: 'choose-me-media',
+    cloudinaryConfigured: Boolean(cloudinaryConfig),
+    cloudinaryConfigMode: cloudinaryConfig?.mode || 'missing'
+  });
+});
+
+const configureCloudinary = () => {
+  const cloudinaryConfig = getCloudinaryConfig();
+  if (!cloudinaryConfig) return false;
 
   cloudinary.config({
-    api_key: match[1],
-    api_secret: match[2],
-      cloud_name: match[3],
+    api_key: cloudinaryConfig.api_key,
+    api_secret: cloudinaryConfig.api_secret,
+    cloud_name: cloudinaryConfig.cloud_name,
     secure: true,
     timeout: 180000
   });
@@ -102,6 +145,45 @@ const isFirebaseStorageUrl = (value) => (
 const normalizeCloudinaryFolderSegment = (value) => (
   String(value || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_')
 );
+
+app.post('/api/cloudinary/sign-upload', (req, res) => {
+  const cloudinaryConfig = getCloudinaryConfig();
+  if (!cloudinaryConfig) {
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
+  }
+
+  const resourceType = req.body?.resourceType === 'video'
+    ? 'video'
+    : req.body?.resourceType === 'image'
+      ? 'image'
+      : '';
+
+  if (!resourceType) {
+    return res.status(400).json({ error: 'Invalid Cloudinary resource type' });
+  }
+
+  const userId = normalizeCloudinaryFolderSegment(req.body?.userId || 'anonymous');
+  const folder = resourceType === 'video'
+    ? `choose-me/performances/${userId}`
+    : `choose-me/profiles/${userId}`;
+  const publicId = `${resourceType === 'video' ? 'performance' : 'profile'}_${Date.now()}`;
+  const timestamp = Math.round(Date.now() / 1000);
+  const paramsToSign = {
+    folder,
+    public_id: publicId,
+    timestamp
+  };
+
+  return res.json({
+    cloudName: cloudinaryConfig.cloud_name,
+    apiKey: cloudinaryConfig.api_key,
+    signature: cloudinary.utils.api_sign_request(paramsToSign, cloudinaryConfig.api_secret),
+    timestamp,
+    folder,
+    publicId,
+    resourceType
+  });
+});
 
 const uploadRemoteVideoToCloudinary = async ({ url, folder, publicIdPrefix }) => {
   if (!isFirebaseStorageUrl(url)) {
@@ -164,7 +246,7 @@ const uploadRemoteVideoToCloudinary = async ({ url, folder, publicIdPrefix }) =>
 
 app.post('/api/performance-media', upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
-    return res.status(500).json({ error: 'CLOUDINARY_URL is not configured on the server' });
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
   if (!req.file) {
@@ -229,7 +311,7 @@ app.post('/api/performance-media', upload.single('file'), async (req, res) => {
 
 app.post('/api/profile-image', upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
-    return res.status(500).json({ error: 'CLOUDINARY_URL is not configured on the server' });
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
   if (!req.file) {
@@ -310,7 +392,7 @@ app.post('/api/profile-image', upload.single('file'), async (req, res) => {
 
 app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
-    return res.status(500).json({ error: 'CLOUDINARY_URL is not configured on the server' });
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
   if (!req.file) {
@@ -415,7 +497,7 @@ app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
 
 app.post('/api/cloudinary/delete-media', async (req, res) => {
   if (!configureCloudinary()) {
-    return res.status(500).json({ error: 'CLOUDINARY_URL is not configured on the server' });
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
   const publicId = String(req.body?.publicId || '');
@@ -443,7 +525,7 @@ app.post('/api/cloudinary/delete-media', async (req, res) => {
 
 app.post('/api/cloudinary/remote-video', async (req, res) => {
   if (!configureCloudinary()) {
-    return res.status(500).json({ error: 'CLOUDINARY_URL is not configured on the server' });
+    return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
   const legacyUrl = String(req.body?.legacyUrl || '');
@@ -502,6 +584,10 @@ app.get('*', (req, res) => {
   res.sendFile(join(__dirname, 'dist', 'index.html'));
 });
 
-app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
-});
+if (process.env.VERCEL !== '1') {
+  app.listen(port, () => {
+    console.log(`Server running on port ${port}`);
+  });
+}
+
+export default app;

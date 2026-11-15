@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { FilePlus2 } from 'lucide-react';
+import { FilePlus2, ShieldCheck } from 'lucide-react';
 import { UserType } from '../types';
 import { IconFeed, IconNews, IconPerf, IconLive, IconWallet, IconProfile, IconMessage } from './Icons';
 
@@ -19,6 +19,20 @@ type NavItem = {
 
 const BottomNav: React.FC<BottomNavProps> = ({ userType }) => {
   const getNavItems = (): NavItem[] => {
+    if (userType === UserType.ADMIN) {
+      return [
+        { icon: <IconFeed />, label: 'Feed', path: '/home' },
+        { icon: <IconNews />, label: 'Actu', path: '/explorer' },
+        { icon: <IconPerf />, label: 'Perfs', path: '/create-content', variant: 'publish', compact: true },
+        { icon: <FilePlus2 />, label: 'Presse', path: '/dashboard/press', variant: 'publish', compact: true },
+        { icon: <IconLive />, label: 'Live', path: '/live-match', variant: 'live', compact: true },
+        { icon: <IconMessage />, label: 'Messages', path: '/messages' },
+        { icon: <IconWallet />, label: 'Wallet', path: '/wallet' },
+        { icon: <ShieldCheck />, label: 'Admin', path: '/admin' },
+        { icon: <IconProfile />, label: 'Profil', path: '/profile' }
+      ];
+    }
+
     if (userType === UserType.PRESS) {
       return [
         { icon: <IconFeed />, label: 'Feed', path: '/home' },
@@ -62,7 +76,7 @@ const BottomNav: React.FC<BottomNavProps> = ({ userType }) => {
   const navItems = getNavItems();
 
   return (
-    <nav className="pointer-events-none absolute inset-x-0 bottom-3 z-[100] px-3 pb-[env(safe-area-inset-bottom)]">
+    <nav className="pointer-events-none absolute inset-x-0 bottom-0 z-[100] px-2 pb-[max(env(safe-area-inset-bottom),0px)]">
       <div className="pointer-events-auto relative mx-auto flex max-w-[430px] items-end justify-between gap-1 rounded-[28px] border border-white/[0.12] bg-[#070707]/78 px-2 py-2 shadow-[0_18px_55px_rgba(0,0,0,0.7)] backdrop-blur-2xl">
         <div className="pointer-events-none absolute inset-x-5 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.28] to-transparent" />
         <div className="pointer-events-none absolute inset-x-10 -top-6 h-12 rounded-full bg-[#19DB8A]/10 blur-2xl" />
