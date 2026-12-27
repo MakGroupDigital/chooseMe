@@ -8,9 +8,11 @@ import {
   query,
   serverTimestamp,
   updateDoc,
-  increment
+  increment,
+  writeBatch,
+  runTransaction
 } from 'firebase/firestore';
-import { getFirestoreDb } from './firebase';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 import type { PostComment, PostCommentReply } from '../types';
 import { normalizeEngagementCount } from '../utils/engagement';
 import { createAppNotification } from './notificationService';
@@ -20,19 +22,10 @@ import { createAppNotification } from './notificationService';
 // ou toute autre racine, puisque nous utilisons le chemin complet stocké dans FeedPost.
 
 const getPublicationOwnerId = (data: any, docPath: string): string => {
-  const explicitOwner =
-    data?.reporterId ||
-    data?.authorId ||
-    data?.userId ||
-    data?.ownerId ||
-    data?.athleteId ||
-    '';
-  if (typeof explicitOwner === 'string' && explicitOwner.trim()) return explicitOwner.trim();
-
-  const pathParts = docPath.split('/');
-  if ((pathParts[0] === 'users' || pathParts[0] === 'user') && pathParts[1]) {
-    return pathParts[1];
-  }
+  const parts = docPath.split("/");
+  if (parts.length === 4 && ["users","user"].includes(parts[0])) return parts[1];
+  const explicitOwner = data?.reporterId || data?.authorId || data?.userId || data?.ownerId || data?.athleteId || "";
+  if (typeof explicitOwner === "string" && explicitOwner.trim()) return explicitOwner.trim();
   return '';
 };
 
@@ -50,6 +43,7 @@ export async function fetchComments(docPath: string): Promise<PostComment[]> {
 
   const q = query(commentsCol, orderBy('createdAt', 'asc'));
   const snap = await getDocs(q);
+  const uid = getFirebaseAuth().currentUser?.uid;
 
   return Promise.all(snap.docs.map(async (d) => {
     const data = d.data() as any;
@@ -81,6 +75,8 @@ export async function fetchComments(docPath: string): Promise<PostComment[]> {
       console.warn('Impossible de charger les réponses du commentaire:', d.id, error);
     }
 
+    let likedByMe = false;
+    if (uid) { try { likedByMe = (await getDoc(doc(collection(d.ref, 'likedBy'),uid))).exists() && getFirebaseAuth().currentUser?.uid === uid; } catch {} }
     return {
       id: d.id,
       userId: data.userId || '',
@@ -89,6 +85,7 @@ export async function fetchComments(docPath: string): Promise<PostComment[]> {
       text: data.text || '',
       createdAt,
       likes: normalizeEngagementCount(data.likes),
+      likedByMe,
       replies,
       replyCount: normalizeEngagementCount(data.replyCount ?? replies.length)
     };
@@ -106,26 +103,15 @@ export async function addComment(options: {
   const publicationRef = doc(db, options.docPath);
   const commentsCol = collection(publicationRef, 'comments');
 
-  const commentRef = await addDoc(commentsCol, {
-    userId: options.userId,
-    userName: options.userName,
-    userAvatar: options.userAvatar ?? null,
-    text: options.text.trim(),
-    createdAt: serverTimestamp(),
-    likes: 0,
-    replyCount: 0
+  if (getFirebaseAuth().currentUser?.uid !== options.userId || !options.text.trim() || options.text.trim().length > 2000) throw new Error("Commentaire non autorisé.");
+  const commentRef = doc(commentsCol);
+  const batch = writeBatch(db);
+  batch.set(commentRef, {
+    userId: options.userId, userName: options.userName, userAvatar: options.userAvatar ?? null,
+    text: options.text.trim(), createdAt: serverTimestamp(), likes: 0, replyCount: 0
   });
-
-  // Incrémente num_comments sur la publication pour rester cohérent avec Flutter.
-  try {
-    await updateDoc(publicationRef, {
-      comments: increment(1),
-      num_comments: increment(1)
-    });
-  } catch (e) {
-    // Si l'incrément échoue, ce n'est pas bloquant pour l'ajout du commentaire.
-    console.warn('Impossible de mettre à jour num_comments:', e);
-  }
+  batch.update(publicationRef, { comments: increment(1), num_comments: increment(1) });
+  await batch.commit();
 
   try {
     const publicationSnap = await getDoc(publicationRef);
@@ -164,30 +150,16 @@ export async function addCommentReply(options: {
   const commentRef = doc(db, `${options.docPath}/comments/${options.commentId}`);
   const repliesCol = collection(commentRef, 'replies');
 
-  const replyRef = await addDoc(repliesCol, {
-    userId: options.userId,
-    userName: options.userName,
-    userAvatar: options.userAvatar ?? null,
-    text: options.text.trim(),
-    createdAt: serverTimestamp()
+  if (getFirebaseAuth().currentUser?.uid !== options.userId || !options.text.trim() || options.text.trim().length > 2000) throw new Error("Réponse non autorisée.");
+  const replyRef = doc(repliesCol);
+  const batch = writeBatch(db);
+  batch.set(replyRef, {
+    userId: options.userId, userName: options.userName, userAvatar: options.userAvatar ?? null,
+    text: options.text.trim(), createdAt: serverTimestamp()
   });
-
-  try {
-    await updateDoc(commentRef, {
-      replyCount: increment(1)
-    });
-  } catch (e) {
-    console.warn('Impossible de mettre à jour replyCount:', e);
-  }
-
-  try {
-    await updateDoc(publicationRef, {
-      comments: increment(1),
-      num_comments: increment(1)
-    });
-  } catch (e) {
-    console.warn('Impossible de mettre à jour num_comments après réponse:', e);
-  }
+  batch.update(commentRef, { replyCount: increment(1) });
+  batch.update(publicationRef, { comments: increment(1), num_comments: increment(1) });
+  await batch.commit();
 
   try {
     const commentSnap = await getDoc(commentRef);
@@ -213,13 +185,18 @@ export async function addCommentReply(options: {
   return replyRef.id;
 }
 
-export async function likeComment(options: {
-  docPath: string;
-  commentId: string;
-}): Promise<void> {
+export async function likeComment(options: { docPath: string; commentId: string }): Promise<boolean> {
+  const uid = getFirebaseAuth().currentUser?.uid;
+  if (!uid) throw new Error("Connexion requise.");
   const db = getFirestoreDb();
   const commentRef = doc(db, `${options.docPath}/comments/${options.commentId}`);
-  await updateDoc(commentRef, {
-    likes: increment(1)
+  const receiptRef = doc(collection(commentRef, "likedBy"), uid);
+  return runTransaction(db, async transaction => {
+    const [comment, receipt] = await Promise.all([transaction.get(commentRef), transaction.get(receiptRef)]);
+    if (!comment.exists() || uid !== getFirebaseAuth().currentUser?.uid) throw new Error("Commentaire indisponible.");
+    if (receipt.exists()) return false;
+    transaction.set(receiptRef, { userId: uid, createdAt: serverTimestamp() });
+    transaction.update(commentRef, { likes: normalizeEngagementCount(comment.data().likes) + 1 });
+    return true;
   });
 }

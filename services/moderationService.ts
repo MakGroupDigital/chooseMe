@@ -1,5 +1,5 @@
 import { addDoc, arrayUnion, collection, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { getFirestoreDb } from './firebase';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 
 export const SUPPORT_EMAIL = 'contact@choosemesport.com';
 export const LEGAL_BASE_URL = 'https://www.choosemesport.com';
@@ -35,6 +35,7 @@ export interface ReportInput {
  * pour que le signalement ne soit jamais perdu.
  */
 export async function submitReport(input: ReportInput): Promise<'saved' | 'email'> {
+  if (!input.reporterId || getFirebaseAuth().currentUser?.uid !== input.reporterId || !REPORT_REASONS.includes(input.reason as typeof REPORT_REASONS[number])) throw new Error('Signalement non autorisé.');
   try {
     await addDoc(collection(getFirestoreDb(), 'reports'), {
       reporter_id: input.reporterId || null,
@@ -61,50 +62,44 @@ export async function submitReport(input: ReportInput): Promise<'saved' | 'email
   }
 }
 
-export function getBlockedUsers(): Set<string> {
+const sessionBlocked = new Map<string,Set<string>>();
+export function getBlockedUsers(uid = getFirebaseAuth().currentUser?.uid): Set<string> {
+  if (!uid || uid !== getFirebaseAuth().currentUser?.uid) return new Set();
+  const ids = new Set(sessionBlocked.get(uid) || []);
   try {
-    const raw = localStorage.getItem(BLOCKED_KEY);
-    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveBlockedUsers(ids: Set<string>) {
-  try {
-    localStorage.setItem(BLOCKED_KEY, JSON.stringify([...ids]));
-  } catch {
-    // stockage indisponible : le blocage reste actif pour la session via l'événement
-  }
-  window.dispatchEvent(new CustomEvent(BLOCKED_EVENT, { detail: [...ids] }));
-}
-
-/** Bloque un utilisateur : ses publications sont masquées du fil. */
-export async function blockUser(currentUserId: string, targetUserId: string): Promise<void> {
-  if (!targetUserId || targetUserId === currentUserId) return;
-  const ids = getBlockedUsers();
-  ids.add(targetUserId);
-  saveBlockedUsers(ids);
-
-  if (!currentUserId) return;
-  try {
-    await setDoc(doc(getFirestoreDb(), 'users', currentUserId), { blockedUsers: arrayUnion(targetUserId) }, { merge: true });
-  } catch (error) {
-    console.error('Erreur sauvegarde blocage:', error);
-  }
-}
-
-/** Fusionne la liste de blocage stockée dans le profil avec la liste locale. */
-export async function syncBlockedUsers(currentUserId: string): Promise<Set<string>> {
-  const ids = getBlockedUsers();
-  if (!currentUserId) return ids;
-  try {
-    const snap = await getDoc(doc(getFirestoreDb(), 'users', currentUserId));
-    const remote = (snap.data()?.blockedUsers as string[] | undefined) || [];
-    remote.forEach((id) => ids.add(id));
-    saveBlockedUsers(ids);
-  } catch (error) {
-    console.error('Erreur lecture blocages:', error);
-  }
+    const raw = localStorage.getItem(`${BLOCKED_KEY}:${uid}`);
+    const stored = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(stored)) stored.filter((v): v is string => typeof v === "string").forEach(id => ids.add(id));
+  } catch { /* conserver liste session */ }
   return ids;
+}
+function saveBlockedUsers(uid: string, ids: Set<string>) {
+  sessionBlocked.set(uid, new Set(ids));
+  try { localStorage.setItem(`${BLOCKED_KEY}:${uid}`, JSON.stringify([...ids])); } catch {}
+  if (getFirebaseAuth().currentUser?.uid === uid) window.dispatchEvent(new CustomEvent(BLOCKED_EVENT, { detail: [...ids] }));
+}
+/** Blocage local immédiat et persistance authentifiée si possible. */
+export async function blockUser(currentUserId: string, targetUserId: string): Promise<"synced"|"local-only"> {
+  if (!currentUserId || currentUserId !== getFirebaseAuth().currentUser?.uid || !targetUserId || targetUserId === currentUserId) throw new Error("Blocage non autorisé.");
+  const ids = getBlockedUsers(currentUserId);
+  ids.add(targetUserId);
+  saveBlockedUsers(currentUserId,ids);
+  try {
+    await setDoc(doc(getFirestoreDb(), "users", currentUserId), { blockedUsers: arrayUnion(targetUserId) }, { merge: true });
+    return "synced";
+  } catch { return "local-only"; }
+}
+export async function syncBlockedUsers(currentUserId: string): Promise<Set<string>> {
+  const ids = getBlockedUsers(currentUserId);
+  if (!currentUserId || getFirebaseAuth().currentUser?.uid !== currentUserId) return new Set();
+  try {
+    const snap = await getDoc(doc(getFirestoreDb(), "users", currentUserId));
+    if (getFirebaseAuth().currentUser?.uid !== currentUserId) return new Set();
+    const remote = snap.data()?.blockedUsers;
+    if (Array.isArray(remote)) remote.filter((id): id is string=>typeof id === "string").forEach(id=>ids.add(id));
+    // Inclure aussi un blocage ajouté localement pendant la lecture.
+    getBlockedUsers(currentUserId).forEach(id => ids.add(id));
+    saveBlockedUsers(currentUserId,ids);
+  } catch {}
+  return getFirebaseAuth().currentUser?.uid === currentUserId ? ids : new Set();
 }

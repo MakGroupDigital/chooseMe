@@ -118,21 +118,8 @@ export async function getUserWallet(userId: string): Promise<WalletData | null> 
       };
     }
 
-    // Créer un nouveau portefeuille
-    const newWalletRef = await addDoc(walletsRef, {
-      user_ref: doc(db, 'users', userId),
-      points: 0,
-      created_at: serverTimestamp(),
-      updated_at: serverTimestamp(),
-    });
-
-    return {
-      id: newWalletRef.id,
-      userId,
-      points: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
+    // La lecture ne crée plus un wallet : le serveur est responsable de la provision.
+    return null;
   } catch (error) {
     console.error('Erreur récupération wallet:', error);
     return null;
@@ -274,53 +261,6 @@ export async function requestWithdrawal(
   operator: string,
   phoneNumber: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    // Validation
-    if (points < MIN_WITHDRAWAL_POINTS) {
-      return { 
-        success: false, 
-        error: `Minimum ${MIN_WITHDRAWAL_POINTS} points (${pointsToUSD(MIN_WITHDRAWAL_POINTS).toFixed(2)} USD)` 
-      };
-    }
-    
-    if (!phoneNumber || phoneNumber.length < 8) {
-      return { success: false, error: 'Numéro de téléphone invalide' };
-    }
-    
-    // Vérifier le solde
-    const wallet = await getUserWallet(userId);
-    if (!wallet || wallet.points < points) {
-      return { success: false, error: 'Solde insuffisant' };
-    }
-    
-    // Vérifier qu'il n'y a pas de retrait en attente
-    const withdrawalsRef = collection(db, 'withdrawals');
-    const q = query(
-      withdrawalsRef,
-      where('user_ref', '==', doc(db, 'users', userId)),
-      where('status', '==', 'pending')
-    );
-    
-    const pendingSnapshot = await getDocs(q);
-    if (!pendingSnapshot.empty) {
-      return { success: false, error: 'Vous avez déjà un retrait en attente' };
-    }
-    
-    // Créer la demande de retrait
-    await addDoc(withdrawalsRef, {
-      user_ref: doc(db, 'users', userId),
-      amount: points,
-      amount_usd: pointsToUSD(points),
-      method: 'mobile_money',
-      operator,
-      account_details: phoneNumber,
-      status: 'pending',
-      requested_at: serverTimestamp(),
-    });
-    
-    return { success: true };
-  } catch (error) {
-    console.error('Erreur demande retrait:', error);
-    return { success: false, error: 'Erreur lors de la demande' };
-  }
+  // Fermeture défensive : aucune réservation atomique côté serveur n'est disponible.
+  return { success: false, error: 'Retraits temporairement indisponibles pendant la vérification du portefeuille.' };
 }

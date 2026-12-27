@@ -54,9 +54,7 @@ const LoginPage: React.FC<{ onLogin: () => void }> = ({ onLogin }) => {
       await startGoogleAuth(mode);
       onLogin();
     } catch (err: any) {
-      console.error('❌ Erreur connexion Google:', err);
-      console.error('Code erreur:', err.code);
-      console.error('Message:', err.message);
+      console.warn('Erreur connexion Google:', err?.code || 'inconnue');
       
       let errorMessage = 'Impossible de vous connecter avec Google.';
       if (isFirebaseNetworkError(err)) {
@@ -212,7 +210,7 @@ const LoginPage: React.FC<{ onLogin: () => void }> = ({ onLogin }) => {
 
         <div className="mt-8 text-center text-white/40 text-sm">
           Pas encore membre ?{' '}
-          <button onClick={() => handleGoogleLogin('signup')} disabled={loading} className="text-[#19DB8A] font-bold hover:underline disabled:opacity-50">
+          <button onClick={() => navigate('/onboarding/type')} disabled={loading} className="text-[#19DB8A] font-bold hover:underline disabled:opacity-50">
             S'inscrire gratuitement
           </button>
         </div>

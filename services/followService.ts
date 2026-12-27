@@ -8,9 +8,10 @@ import {
   query,
   where,
   arrayUnion,
-  arrayRemove
+  arrayRemove,
+  runTransaction
 } from 'firebase/firestore';
-import { getFirestoreDb } from './firebase';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 import { createAppNotification, getUserIdentity } from './notificationService';
 
 export interface FollowData {
@@ -19,80 +20,43 @@ export interface FollowData {
   followedAt: Date;
 }
 
-/**
- * Follow an athlete
- */
+const asIds = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+async function changeFollow(followerId: string, athleteId: string, following: boolean): Promise<boolean> {
+  if (!followerId || !athleteId || followerId === athleteId || getFirebaseAuth().currentUser?.uid !== followerId) throw new Error("Action non autorisée.");
+  const db = getFirestoreDb();
+  return runTransaction(db, async transaction => {
+    const followerNew = doc(db, "users", followerId);
+    const followerOld = doc(db, "user", followerId);
+    const athleteNew = doc(db, "users", athleteId);
+    const athleteOld = doc(db, "user", athleteId);
+    const [fn,fo,an,ao] = await Promise.all([followerNew,followerOld,athleteNew,athleteOld].map(ref=>transaction.get(ref)));
+    const actor = fn.exists() ? fn : fo;
+    const target = an.exists() ? an : ao;
+    if (!actor.exists() || !target.exists() || getFirebaseAuth().currentUser?.uid !== followerId) throw new Error("Profil introuvable ou session modifiée.");
+    const wasFollowing = asIds(actor.data()?.following).includes(athleteId);
+    const shouldUpdateTarget = asIds(target.data()?.followers).includes(followerId) !== following;
+    if (wasFollowing !== following) transaction.update(actor.ref, { following: following ? arrayUnion(athleteId) : arrayRemove(athleteId) });
+    if (shouldUpdateTarget) transaction.update(target.ref, { followers: following ? arrayUnion(followerId) : arrayRemove(followerId) });
+    return wasFollowing !== following;
+  });
+}
 export async function followAthlete(followerId: string, athleteId: string): Promise<void> {
-  const db = getFirestoreDb();
-
+  const changed = await changeFollow(followerId, athleteId, true);
+  if (!changed || getFirebaseAuth().currentUser?.uid !== followerId) return;
   try {
-    // Add to follower's following list
-    const followerRef = doc(db, 'users', followerId);
-    await setDoc(
-      followerRef,
-      {
-        following: arrayUnion(athleteId)
-      },
-      { merge: true }
-    );
-
-    // Add to athlete's followers list
-    const athleteRef = doc(db, 'users', athleteId);
-    await setDoc(
-      athleteRef,
-      {
-        followers: arrayUnion(followerId)
-      },
-      { merge: true }
-    );
-
     const follower = await getUserIdentity(followerId);
-    await createAppNotification({
-      type: 'follow',
-      recipientId: athleteId,
-      actorId: followerId,
-      title: 'Nouvel abonné',
-      body: `${follower.name} suit votre profil.`,
-      data: { followerId }
-    });
-  } catch (e) {
-    console.error('Erreur lors du suivi de l\'athlète:', e);
-    throw e;
-  }
+    await createAppNotification({ type: "follow", recipientId: athleteId, actorId: followerId,
+      title: "Nouvel abonné", body: `${follower.name} suit votre profil.`, data: { followerId } });
+  } catch (e) { console.warn("Notification abonnement non disponible", e); }
 }
-
-/**
- * Unfollow an athlete
- */
 export async function unfollowAthlete(followerId: string, athleteId: string): Promise<void> {
-  const db = getFirestoreDb();
-
-  try {
-    // Remove from follower's following list
-    const followerRef = doc(db, 'users', followerId);
-    await setDoc(
-      followerRef,
-      {
-        following: arrayRemove(athleteId)
-      },
-      { merge: true }
-    );
-
-    // Remove from athlete's followers list
-    const athleteRef = doc(db, 'users', athleteId);
-    await setDoc(
-      athleteRef,
-      {
-        followers: arrayRemove(followerId)
-      },
-      { merge: true }
-    );
-  } catch (e) {
-    console.error('Erreur lors de l\'arrêt du suivi de l\'athlète:', e);
-    throw e;
-  }
+  await changeFollow(followerId, athleteId, false);
 }
-
+async function fetchProfile(uid: string) {
+  const db = getFirestoreDb();
+  const current = await getDoc(doc(db,"users",uid));
+  return current.exists() ? current : getDoc(doc(db,"user",uid));
+}
 /**
  * Check if user is following an athlete
  */
@@ -100,12 +64,11 @@ export async function isFollowing(followerId: string, athleteId: string): Promis
   const db = getFirestoreDb();
 
   try {
-    const userRef = doc(db, 'users', followerId);
-    const userSnap = await getDoc(userRef);
+    const userSnap = await fetchProfile(followerId);
 
     if (!userSnap.exists()) return false;
 
-    const following = userSnap.data()?.following || [];
+    const following = asIds(userSnap.data()?.following);
     return following.includes(athleteId);
   } catch (e) {
     console.error('Erreur lors de la vérification du suivi:', e);
@@ -120,12 +83,11 @@ export async function getFollowers(athleteId: string): Promise<string[]> {
   const db = getFirestoreDb();
 
   try {
-    const userRef = doc(db, 'users', athleteId);
-    const userSnap = await getDoc(userRef);
+    const userSnap = await fetchProfile(athleteId);
 
     if (!userSnap.exists()) return [];
 
-    return userSnap.data()?.followers || [];
+    return asIds(userSnap.data()?.followers);
   } catch (e) {
     console.error('Erreur lors de la récupération des followers:', e);
     return [];
@@ -139,12 +101,11 @@ export async function getFollowing(userId: string): Promise<string[]> {
   const db = getFirestoreDb();
 
   try {
-    const userRef = doc(db, 'users', userId);
-    const userSnap = await getDoc(userRef);
+    const userSnap = await fetchProfile(userId);
 
     if (!userSnap.exists()) return [];
 
-    return userSnap.data()?.following || [];
+    return asIds(userSnap.data()?.following);
   } catch (e) {
     console.error('Erreur lors de la récupération des suivis:', e);
     return [];

@@ -8,6 +8,7 @@ import { getFirebaseAuth, getFirestoreDb } from '../../services/firebase';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { savePrivateContact } from '../../services/privateContactService';
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 import { getPhoneCountries } from '../../utils/phoneCountries';
 import { startGoogleAuth } from '../../services/googleAuthService';
 import { FIREBASE_NETWORK_ERROR_MESSAGE, isFirebaseNetworkError } from '../../utils/authErrors';
@@ -53,7 +54,8 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
 
   const createUserProfile = async (uid: string, email: string, displayName: string, photoUrl?: string) => {
     const db = getFirestoreDb();
-    await savePrivateContact(uid, { email, phoneNumber: formData.phone });
+    const parsed = formData.phone.trim() ? parsePhoneNumberFromString(formData.phone.trim(), formData.country as CountryCode) : undefined;
+    await savePrivateContact(uid, { email, phoneNumber: parsed?.number });
     await setDoc(doc(db, 'users', uid), {
       displayName: displayName.trim(),
       pays: formData.country,
@@ -106,6 +108,8 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
     e.preventDefault();
     setError(null);
 
+    if (!formData.name.trim()) { setError('Le nom est obligatoire.'); return; }
+    if (formData.phone.trim() && !parsePhoneNumberFromString(formData.phone.trim(), formData.country as CountryCode)?.isValid()) { setError('Numéro de téléphone invalide pour le pays sélectionné.'); return; }
     if (formData.password !== formData.confirmPassword) {
       setError('Les mots de passe ne correspondent pas.');
       return;
@@ -156,6 +160,8 @@ const OnboardingCreateAccountPage: React.FC<Props> = ({ selectedType }) => {
 
   const handleGoogleSignUp = async () => {
     setError(null);
+    if (!formData.terms) { setError('Vous devez accepter les conditions générales.'); return; }
+    if (formData.phone.trim() && !parsePhoneNumberFromString(formData.phone.trim(), formData.country as CountryCode)?.isValid()) { setError('Numéro de téléphone invalide pour le pays sélectionné.'); return; }
     setLoading(true);
     try {
       const cred = await startGoogleAuth('signup');

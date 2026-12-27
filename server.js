@@ -4,7 +4,9 @@ import { dirname, join } from 'path';
 import { existsSync, readFileSync } from 'fs';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
-import sharp from 'sharp';
+import { deletionPreflight } from './server-utils/mediaDeletion.js';
+import { checkMediaCors } from './server-utils/mediaCors.js';
+import { requireMediaAuth, mediaOwner, isMediaAdmin, validLegacyMediaURL } from './server-utils/mediaAuth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -34,7 +36,8 @@ const loadLocalEnv = () => {
 loadLocalEnv();
 
 const app = express();
-const port = process.env.PORT || 8080;
+const port = Number(process.env.PORT || 8080);
+const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? undefined : '127.0.0.1');
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -146,7 +149,9 @@ const normalizeCloudinaryFolderSegment = (value) => (
   String(value || 'unknown').replace(/[^a-zA-Z0-9_-]/g, '_')
 );
 
-app.post('/api/cloudinary/sign-upload', (req, res) => {
+const mediaSignerCors = (req,res,next) => { if (checkMediaCors(req,res,{dev:process.env.NODE_ENV!=='production'})) next(); };
+app.options('/api/cloudinary/sign-upload', mediaSignerCors);
+app.post('/api/cloudinary/sign-upload', mediaSignerCors, requireMediaAuth, (req, res) => {
   const cloudinaryConfig = getCloudinaryConfig();
   if (!cloudinaryConfig) {
     return res.status(500).json(cloudinaryNotConfiguredPayload);
@@ -162,16 +167,16 @@ app.post('/api/cloudinary/sign-upload', (req, res) => {
     return res.status(400).json({ error: 'Invalid Cloudinary resource type' });
   }
 
-  const userId = normalizeCloudinaryFolderSegment(req.body?.userId || 'anonymous');
-  const folder = resourceType === 'video'
-    ? `choose-me/performances/${userId}`
-    : `choose-me/profiles/${userId}`;
+  const userId = mediaOwner(req, req.body?.userId);
+  if (!userId) return res.status(403).json({error: 'Media owner mismatch'});
+  const folder = req.body?.scope === 'reportage' ? `choose-me/reportages/${userId}` : resourceType === 'video' ? `choose-me/performances/${userId}` : `choose-me/profiles/${userId}`;
   const publicId = `${resourceType === 'video' ? 'performance' : 'profile'}_${Date.now()}`;
   const timestamp = Math.round(Date.now() / 1000);
   const paramsToSign = {
     folder,
     public_id: publicId,
-    timestamp
+    timestamp,
+    overwrite: false
   };
 
   return res.json({
@@ -244,7 +249,7 @@ const uploadRemoteVideoToCloudinary = async ({ url, folder, publicIdPrefix }) =>
   return { result, thumbnailUrl };
 };
 
-app.post('/api/performance-media', upload.single('file'), async (req, res) => {
+app.post('/api/performance-media', requireMediaAuth, upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
     return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
@@ -264,7 +269,8 @@ app.post('/api/performance-media', upload.single('file'), async (req, res) => {
     });
   }
 
-  const userId = String(req.body.userId || 'anonymous').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const userId = mediaOwner(req, req.body?.userId);
+  if (!userId) return res.status(403).json({error: 'Media owner mismatch'});
 
   try {
     const result = await uploadToCloudinary(req.file.buffer, {
@@ -309,7 +315,7 @@ app.post('/api/performance-media', upload.single('file'), async (req, res) => {
   }
 });
 
-app.post('/api/profile-image', upload.single('file'), async (req, res) => {
+app.post('/api/profile-image', requireMediaAuth, upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
     return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
@@ -329,12 +335,14 @@ app.post('/api/profile-image', upload.single('file'), async (req, res) => {
     });
   }
 
-  const userId = normalizeCloudinaryFolderSegment(req.body.userId || 'anonymous');
+  const userId = mediaOwner(req, req.body?.userId);
+  if (!userId) return res.status(403).json({error: 'Media owner mismatch'});
 
   try {
     let imageBuffer = req.file.buffer;
 
     try {
+      const {default:sharp}=await import('sharp');
       imageBuffer = await sharp(req.file.buffer)
         .rotate()
         .resize(960, 960, {
@@ -390,7 +398,7 @@ app.post('/api/profile-image', upload.single('file'), async (req, res) => {
   }
 });
 
-app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
+app.post('/api/reportage-media', requireMediaAuth, upload.single('file'), async (req, res) => {
   if (!configureCloudinary()) {
     return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
@@ -418,7 +426,8 @@ app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
     });
   }
 
-  const userId = normalizeCloudinaryFolderSegment(req.body.userId || 'anonymous');
+  const userId = mediaOwner(req, req.body?.userId);
+  if (!userId) return res.status(403).json({error: 'Media owner mismatch'});
 
   try {
     let uploadBuffer = req.file.buffer;
@@ -432,6 +441,7 @@ app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
 
     if (resourceType === 'image') {
       try {
+        const {default:sharp}=await import('sharp');
         uploadBuffer = await sharp(req.file.buffer)
           .rotate()
           .resize(1400, 1400, {
@@ -495,42 +505,22 @@ app.post('/api/reportage-media', upload.single('file'), async (req, res) => {
   }
 });
 
-app.post('/api/cloudinary/delete-media', async (req, res) => {
-  if (!configureCloudinary()) {
-    return res.status(500).json(cloudinaryNotConfiguredPayload);
-  }
-
-  const publicId = String(req.body?.publicId || '');
-  const resourceType = req.body?.resourceType === 'image' ? 'image' : 'video';
-
-  if (!publicId) {
-    return res.status(400).json({ error: 'Missing Cloudinary publicId' });
-  }
-
-  try {
-    const result = await cloudinary.uploader.destroy(publicId, {
-      resource_type: resourceType,
-      invalidate: true
-    });
-
-    return res.json({ ok: true, result });
-  } catch (error) {
-    console.error('Cloudinary media delete failed:', error);
-    return res.status(error?.http_code || error?.status || 500).json({
-      error: 'Unable to delete media from Cloudinary',
-      detail: serializeError(error)
-    });
-  }
+// Never destroy assets on the basis of a mutable owner-prefix request.
+app.options('/api/cloudinary/delete-media', mediaSignerCors);
+app.post('/api/cloudinary/delete-media', mediaSignerCors, requireMediaAuth, async (req,res)=>{
+  const result=await deletionPreflight(req.mediaActor,req.body);
+  return res.status(result.status).json(result.body);
 });
 
-app.post('/api/cloudinary/remote-video', async (req, res) => {
+app.post('/api/cloudinary/remote-video', requireMediaAuth, async (req, res) => {
   if (!configureCloudinary()) {
     return res.status(500).json(cloudinaryNotConfiguredPayload);
   }
 
+  if (!await isMediaAdmin(req.mediaActor)) return res.status(403).json({error: 'Administrator required'});
   const legacyUrl = String(req.body?.legacyUrl || '');
 
-  if (!isFirebaseStorageUrl(legacyUrl)) {
+  if (!validLegacyMediaURL(legacyUrl)) {
     return res.status(400).json({ error: 'Only Firebase Storage URLs can be migrated' });
   }
 
@@ -585,7 +575,7 @@ app.get('*', (req, res) => {
 });
 
 if (process.env.VERCEL !== '1') {
-  app.listen(port, () => {
+  app.listen(port, host, () => {
     console.log(`Server running on port ${port}`);
   });
 }

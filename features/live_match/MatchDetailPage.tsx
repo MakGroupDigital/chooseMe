@@ -28,13 +28,16 @@ const MatchDetailPage: React.FC = () => {
 
   useEffect(() => {
     loadMatchData();
-  }, [id]);
+  }, [id, currentUser?.uid]);
 
   const loadMatchData = async () => {
     if (!id) return;
     
     try {
       setLoading(true);
+      setError(null);
+      setUserPrediction(null);
+      setStats(null);
       await syncMatchesToFirestore();
       
       const foundMatch = await getMatchFromFirestore(id);
@@ -48,12 +51,12 @@ const MatchDetailPage: React.FC = () => {
       
       // Charger le pronostic de l'utilisateur
       if (currentUser) {
-        const prediction = await getUserPrediction(currentUser.uid, id);
+        const prediction = await getUserPrediction(currentUser.uid, foundMatch.id);
         setUserPrediction(prediction);
       }
       
       // Charger les statistiques
-      const predictionStats = await getMatchPredictionStats(id);
+      const predictionStats = await getMatchPredictionStats(foundMatch.id);
       setStats(predictionStats);
       
     } catch (err) {
@@ -298,11 +301,11 @@ const MatchDetailPage: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                <p className="text-white/60 text-sm mb-4">Qui va gagner ce match ?</p>
+                <p className="text-white/60 text-sm mb-4">Nouveaux pronostics temporairement indisponibles.</p>
                 
                 <button
                   onClick={() => handleSubmitPrediction('team_a')}
-                  disabled={submitting}
+                  disabled={true}
                   className="w-full py-4 bg-[#1A1A1A] hover:bg-[#208050]/20 border border-[#19DB8A]/30 hover:border-[#19DB8A] rounded-2xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <TrendingUp size={18} className="text-[#19DB8A]" />
@@ -311,7 +314,7 @@ const MatchDetailPage: React.FC = () => {
                 
                 <button
                   onClick={() => handleSubmitPrediction('draw')}
-                  disabled={submitting}
+                  disabled={true}
                   className="w-full py-4 bg-[#1A1A1A] hover:bg-[#208050]/20 border border-[#19DB8A]/30 hover:border-[#19DB8A] rounded-2xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <span className="text-white font-semibold">Match nul</span>
@@ -319,7 +322,7 @@ const MatchDetailPage: React.FC = () => {
                 
                 <button
                   onClick={() => handleSubmitPrediction('team_b')}
-                  disabled={submitting}
+                  disabled={true}
                   className="w-full py-4 bg-[#1A1A1A] hover:bg-[#208050]/20 border border-[#19DB8A]/30 hover:border-[#19DB8A] rounded-2xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <TrendingUp size={18} className="text-[#19DB8A]" />

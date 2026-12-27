@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, ImagePlus, Newspaper, Send, Video, X } from 'lucide-react';
-import { UserProfile } from '../../../types';
+import { UserProfile, UserType } from '../../../types';
 import { PRESS_CONTENT_CATEGORIES, createPressContent, type PressContentKind } from '../../../services/reportageService';
 
 interface PressDashboardProps {
@@ -77,6 +77,7 @@ const PressDashboard: React.FC<PressDashboardProps> = ({ user }) => {
     event.preventDefault();
     setError('');
     setSuccess('');
+    if (user.type !== UserType.PRESS && user.type !== UserType.ADMIN && user.isAdmin !== true && user.role !== 'admin') { setError('Publication réservée à la presse.'); return; }
 
     if (!title.trim()) {
       setError('Ajoutez un titre.');
@@ -92,7 +93,7 @@ const PressDashboard: React.FC<PressDashboardProps> = ({ user }) => {
     try {
       await createPressContent({
         authorId: user.uid,
-        authorName: user.displayName || user.email || 'Média Choose Me',
+        authorName: user.displayName || 'Média Choose Me',
         authorAvatar: user.avatarUrl,
         title,
         detail,

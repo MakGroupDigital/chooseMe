@@ -1,16 +1,22 @@
+import { normalizeLikeCount } from '../../utils/likes';
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Download, Share2, Heart, MessageCircle } from 'lucide-react';
 import { getFirestoreDb } from '../../services/firebase';
 import { doc, getDoc, collectionGroup, query, where, getDocs } from 'firebase/firestore';
+import { publicShareUrl } from '../../services/mediaAuth';
+import { getVideoUrl, getThumbnailUrl, isPhotoPost, normalizeFeedDate } from '../../services/feedService';
+import { normalizeEngagementCount } from '../../utils/engagement';
 import CustomVideoPlayer from '../../components/CustomVideoPlayer';
 
 interface VideoData {
   id: string;
+  docPath: string;
   userId: string;
   userName: string;
   userAvatar: string;
   videoUrl: string;
+  type: 'video' | 'photo';
   thumbnailUrl?: string;
   caption: string;
   likes: number;
@@ -39,20 +45,31 @@ const SharedVideoPage: React.FC = () => {
         setLoading(true);
         const db = getFirestoreDb();
         
-        // Chercher la vidéo dans la collection "publication"
-        const q = query(
-          collectionGroup(db, 'publication'),
-          where('__name__', '==', videoId)
-        );
-        
-        const snapshot = await getDocs(q);
-        
-        if (!snapshot.empty) {
-          const docSnap = snapshot.docs[0];
+        // Le lien moderne contient le chemin canonique complet ; les anciens
+        // liens à ID seul sont acceptés uniquement si une correspondance unique existe.
+        let key = videoId;
+        try { key = decodeURIComponent(key); } catch { /* paramètre déjà décodé */ }
+        const parts = key.split("/");
+        const canonical = parts.length === 4 && ["users", "user"].includes(parts[0]) &&
+          ["publication", "performances"].includes(parts[2]) && parts[1] && parts[3];
+        let docSnap: any;
+        if (canonical) {
+          const candidate = await getDoc(doc(db, key));
+          if (candidate.exists()) docSnap = candidate;
+        } else if (!key.includes("/")) {
+          const source = key.startsWith("perf_") ? ["performances"] : key.startsWith("pub_") ? ["publication"] : ["publication","performances"];
+          const bare = key.replace(/^(pub_|perf_)/, "");
+          const results = await Promise.allSettled(source.map(name => getDocs(collectionGroup(db, name))));
+          // Ne jamais choisir arbitrairement un doublon.
+          const candidates = results.flatMap(result => result.status === "fulfilled" ? result.value.docs : [])
+            .filter(candidate => candidate.id === bare && /^(users|user)\/[^/]+\/(publication|performances)\/[^/]+$/.test(candidate.ref.path));
+          if (candidates.length === 1 && results.every(result=>result.status==="fulfilled")) docSnap = candidates[0];
+        }
+
+        if (docSnap) {
           const data = docSnap.data();
-          
-          const videoUrl = data.postVido || data.post_vido || '';
-          
+          const videoUrl = getVideoUrl(data);
+
           if (!videoUrl) {
             setError('Vidéo introuvable');
             setLoading(false);
@@ -70,19 +87,19 @@ const SharedVideoPage: React.FC = () => {
 
           setVideo({
             id: docSnap.id,
-            userId: (data.post_user && data.post_user.id) || '',
-            userName: data.nomPoster || 'Talent',
-            userAvatar: data.post_photo || '/assets/images/app_launcher_icon.png',
+            docPath: docSnap.ref.path,
+            userId: docSnap.ref.path.split('/')[1],
+            userName: data.nomPoster || data.userName || data.displayName || 'Talent',
+            userAvatar: data.userAvatar || data.avatarUrl || data.post_photo || '/assets/images/app_launcher_icon.png',
             videoUrl,
-            thumbnailUrl: data.post_photo || '',
-            caption: data.post_description || '',
-            likes: Array.isArray(data.likes) ? data.likes.length : (typeof data.likes === 'number' ? data.likes : 0),
-            comments: typeof data.num_comments === 'number' ? data.num_comments : 0,
-            shares: typeof data.num_votes === 'number' ? data.num_votes : 0,
+            type: isPhotoPost(data, videoUrl) ? 'photo' : 'video',
+            thumbnailUrl: getThumbnailUrl(data),
+            caption: data.caption || data.description || data.post_description || '',
+            likes: normalizeLikeCount(data.likes,db),
+            comments: Math.max(normalizeEngagementCount(data.comments), normalizeEngagementCount(data.num_comments)),
+            shares: Math.max(normalizeEngagementCount(data.shares), normalizeEngagementCount(data.num_votes)),
             hashtags,
-            createdAt: data.time_posted && data.time_posted.toDate
-              ? data.time_posted.toDate().toLocaleDateString()
-              : ''
+            createdAt: normalizeFeedDate(data.time_posted, data.createdAt) === new Date(0).toISOString() ? '' : new Date(normalizeFeedDate(data.time_posted, data.createdAt)).toLocaleDateString()
           });
         } else {
           setError('Vidéo introuvable');
@@ -101,7 +118,7 @@ const SharedVideoPage: React.FC = () => {
   const handleShare = async () => {
     if (!video) return;
 
-    const shareUrl = window.location.href;
+    const shareUrl = publicShareUrl(`/video/${encodeURIComponent(video.docPath)}`);
     const hashtagsText = video.hashtags.length > 0 ? '\n\n' + video.hashtags.map(tag => `#${tag}`).join(' ') : '';
     const shareText = `🎬 Découvrez la performance de @${video.userName} sur Choose Me!\n\n${video.caption}${hashtagsText}`;
 
@@ -185,18 +202,19 @@ const SharedVideoPage: React.FC = () => {
         <div className="max-w-2xl mx-auto">
           {/* Video Player */}
           <div className="aspect-[9/16] bg-black rounded-3xl overflow-hidden shadow-2xl">
-            <CustomVideoPlayer
+            {video.type === 'photo' ? <img src={video.videoUrl} alt={video.caption || 'Publication'} className="w-full h-full object-contain" /> : <CustomVideoPlayer
               src={video.videoUrl}
               poster={video.thumbnailUrl}
               caption={video.caption}
               videoId={video.id}
+              docPath={video.docPath}
               userId={video.userId}
               title={`Performance de ${video.userName}`}
               description={video.caption}
               hashtags={video.hashtags}
               initialLikeCount={video.likes}
               className="w-full h-full"
-            />
+            />}
           </div>
 
           {/* Video Info */}

@@ -18,9 +18,13 @@ const TYPES = [
 const OnboardingChooseTypePage: React.FC<{ onSelect: (type: UserType) => void }> = ({ onSelect }) => {
   const [selected, setSelected] = useState<UserType | null>(null);
   const navigate = useNavigate();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const handleConfirm = async () => {
-    if (!selected) return;
+    if (!selected || saving) return;
+    setSaving(true);
+    setError('');
 
     try {
       // Mettre à jour le type d'utilisateur dans Firestore
@@ -45,8 +49,8 @@ const OnboardingChooseTypePage: React.FC<{ onSelect: (type: UserType) => void }>
       onSelect(selected);
       navigate('/onboarding/register');
     } catch (err) {
-      console.error('Erreur lors de la mise à jour du profil:', err);
-    }
+      setError('Impossible de confirmer le profil. Réessayez.');
+    } finally { setSaving(false); }
   };
 
   return (
@@ -78,13 +82,14 @@ const OnboardingChooseTypePage: React.FC<{ onSelect: (type: UserType) => void }>
         ))}
       </div>
 
+      {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       <div className="mt-8">
         <Button 
-          disabled={!selected} 
+          disabled={!selected || saving}
           onClick={handleConfirm}
           className="w-full py-4"
         >
-          Confirmer mon choix
+          {saving ? 'Enregistrement…' : 'Confirmer mon choix'}
         </Button>
       </div>
     </div>

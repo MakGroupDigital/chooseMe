@@ -52,7 +52,7 @@ function isTalentType(rawType: unknown): boolean {
 
 function isNonTalentType(rawType: unknown): boolean {
   const value = normalizeType(rawType);
-  return value === UserType.RECRUITER || value === UserType.CLUB || value === UserType.PRESS || value === UserType.VISITOR;
+  return [UserType.RECRUITER, UserType.CLUB, UserType.PRESS, UserType.VISITOR, UserType.ADMIN, 'recruiter', 'press', 'visitor', 'scout', 'administrator', 'administrateur'].some(t => t === value);
 }
 
 function buildTalentScore(item: Omit<TalentExplorerItem, 'score' | 'rating'>): { score: number; rating: number } {
@@ -113,7 +113,7 @@ export async function fetchTalentExplorerItems(): Promise<TalentExplorerItem[]> 
     const current = videoMetrics.get(key) || { videosCount: 0, totalLikes: 0 };
     const data = docSnap.data() as any;
     current.videosCount += 1;
-    current.totalLikes += asNumber(data?.likes, 0);
+    current.totalLikes += Array.isArray(data?.likes) ? data.likes.length : asNumber(data?.likes, 0);
     videoMetrics.set(key, current);
   });
 
@@ -174,6 +174,7 @@ export async function fetchTalentExplorerItems(): Promise<TalentExplorerItem[]> 
       const profileTypes = allSources.map((s) => resolveAccountType(s.data));
       const hasExplicitTalentType = profileTypes.some((t) => isTalentType(t));
       const hasExplicitNonTalentType = profileTypes.some((t) => isNonTalentType(t));
+      const preferredType = resolveAccountType(preferred.data);
 
       let totalLikes = 0;
       let videosCount = 0;
@@ -204,7 +205,7 @@ export async function fetchTalentExplorerItems(): Promise<TalentExplorerItem[]> 
       }
 
       // Inclure si type talent explicite OU s'il y a activité vidéo et pas de type excluant.
-      const shouldInclude = hasExplicitTalentType || (videosCount > 0 && !hasExplicitNonTalentType);
+      const shouldInclude = !isNonTalentType(preferredType) && (hasExplicitTalentType || (videosCount > 0 && !hasExplicitNonTalentType));
       if (!shouldInclude) {
         return null;
       }

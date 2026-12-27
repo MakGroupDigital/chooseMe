@@ -9,6 +9,7 @@ const LiveMatchesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -29,6 +30,7 @@ const LiveMatchesPage: React.FC = () => {
       await syncMatchesToFirestore();
       const firestoreMatches = await getMatchesFromFirestore();
       setMatches(firestoreMatches);
+      setLoadError(null);
       setLastRefresh(new Date());
 
       if (filter === 'live' && !firestoreMatches.some((match) => match.status === 'live')) {
@@ -40,7 +42,7 @@ const LiveMatchesPage: React.FC = () => {
       }
     } catch (error) {
       console.error('Erreur chargement matchs:', error);
-      setMatches([]);
+      setLoadError("Impossible d’actualiser les matchs. Réessayez.");
     } finally {
       setLoading(false);
     }
@@ -118,8 +120,8 @@ const LiveMatchesPage: React.FC = () => {
         </div>
         
         <div className="flex items-center gap-2">
-          <p className="text-white/40">Pronostiquez et gagnez des points</p>
-          {!loading && (
+          <p className="text-white/40">Calendrier et résultats sportifs</p>
+          {!loading && !loadError && lastRefresh && (
             <span className="flex items-center gap-1 text-xs text-[#19DB8A]">
               <Wifi size={12} />
               Données réelles{lastRefresh ? ` · ${lastRefresh.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
@@ -150,6 +152,7 @@ const LiveMatchesPage: React.FC = () => {
         </div>
       )}
 
+      {loadError && <p role="alert" className="text-orange-400 mb-4">{loadError}</p>}
       {/* Match List */}
       {!loading && (
         <div className="space-y-4">

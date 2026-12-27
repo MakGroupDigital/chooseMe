@@ -5,7 +5,7 @@ import { ChevronLeft, Camera, Check, Loader, X } from 'lucide-react';
 import { UserProfile, UserType } from '../../types';
 import Button from '../../components/Button';
 import { getFirebaseAuth, getFirestoreDb } from '../../services/firebase';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
 import { uploadProfileImage } from '../../services/imageUploadService';
 import { SPORTS_POSITIONS, MAJOR_CITIES } from '../../utils/sportsData';
 import { getPhoneCountries } from '../../utils/phoneCountries';
@@ -16,7 +16,7 @@ const ProfileEditPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   const isAthleteAccount = user.type === UserType.ATHLETE;
   const [name, setName] = useState(user.displayName || '');
   const [country, setCountry] = useState(user.country || '');
-  const [city, setCity] = useState('');
+  const [city, setCity] = useState(user.city || '');
   const [sport, setSport] = useState(user.sport || '');
   const [position, setPosition] = useState(user.position || '');
   const [height, setHeight] = useState(user.height?.toString() || '');
@@ -124,7 +124,7 @@ const ProfileEditPage: React.FC<{ user: UserProfile }> = ({ user }) => {
       const db = getFirestoreDb();
       const currentUser = auth.currentUser;
 
-      if (!currentUser) {
+      if (!currentUser || currentUser.uid !== user.uid) {
         setError('Utilisateur non authentifié');
         setSaving(false);
         return;
@@ -146,6 +146,7 @@ const ProfileEditPage: React.FC<{ user: UserProfile }> = ({ user }) => {
         setUploading(false);
       }
 
+      if (auth.currentUser?.uid !== currentUser.uid || currentUser.uid !== user.uid) throw new Error('Session différente');
       const userRef = doc(db, 'users', currentUser.uid);
       
       const updateData: any = {
@@ -177,17 +178,7 @@ const ProfileEditPage: React.FC<{ user: UserProfile }> = ({ user }) => {
       
       setSuccess(true);
       
-      // Force refresh des données utilisateur en relisant depuis Firestore
-      setTimeout(async () => {
-        try {
-          const updatedSnap = await getDoc(userRef);
-          const updatedData = updatedSnap.data() as any;
-          console.log('Données mises à jour:', updatedData);
-        } catch (e) {
-          console.error('Erreur lors du refresh:', e);
-        }
-        navigate('/profile');
-      }, 1500);
+      navigate('/profile');
     } catch (e) {
       console.error('Erreur lors de la sauvegarde:', e);
       setError('Erreur lors de la sauvegarde. Veuillez réessayer.');

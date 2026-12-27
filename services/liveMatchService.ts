@@ -320,7 +320,7 @@ const mapMatchDocToMatch = (docSnapshot: any): Match => {
     teamBName: data.team_b_name,
     teamBLogo: data.team_b_logo,
     competition: data.competition,
-    startTime: data.start_time?.toDate ? data.start_time.toDate() : new Date(),
+    startTime: data.start_time?.toDate ? data.start_time.toDate() : new Date(NaN),
     status: data.status,
     scoreA: data.score_a,
     scoreB: data.score_b,
@@ -354,7 +354,7 @@ export async function getMatchesFromFirestore(): Promise<Match[]> {
     
     const snapshot = await getDocs(q);
     
-    return snapshot.docs.map(mapMatchDocToMatch);
+    return snapshot.docs.map(mapMatchDocToMatch).filter(match => Number.isFinite(match.startTime.getTime()));
   } catch (error) {
     console.error('Erreur récupération matchs Firestore:', error);
     try {
@@ -373,7 +373,7 @@ export async function getMatchesFromFirestore(): Promise<Match[]> {
         .sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
     } catch (fallbackError) {
       console.error('Erreur fallback matchs Firestore:', fallbackError);
-      return [];
+      throw new Error('Impossible de récupérer les matchs pour le moment.');
     }
   }
 }
@@ -411,63 +411,9 @@ export async function submitPrediction(
   matchId: string,
   prediction: 'team_a' | 'draw' | 'team_b'
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    // Règle produit: 1 seul pronostic par jour et par utilisateur.
-    const alreadyPredictedToday = await hasSubmittedPredictionToday(userId);
-    if (alreadyPredictedToday) {
-      return { success: false, error: 'Vous avez déjà fait votre pronostic aujourd’hui. Revenez demain.' };
-    }
-
-    // Vérifier si l'utilisateur a déjà fait un pronostic (clé stricte user_id + match_id)
-    const pronosticsRef = collection(db, 'pronostics');
-    const strictQuery = query(
-      pronosticsRef,
-      where('user_id', '==', userId),
-      where('match_id', '==', matchId),
-      limit(1)
-    );
-    const strictSnapshot = await getDocs(strictQuery);
-    if (!strictSnapshot.empty) {
-      return { success: false, error: 'Vous avez déjà fait un pronostic pour ce match' };
-    }
-
-    // Fallback legacy: anciens documents sans user_id/match_id
-    const existingPrediction = await getUserPrediction(userId, matchId);
-    if (existingPrediction) {
-      return { success: false, error: 'Vous avez déjà fait un pronostic pour ce match' };
-    }
-    
-    // Vérifier que le match est valide
-    const matchDoc = await getDoc(doc(db, 'matches', matchId));
-    if (!matchDoc.exists()) {
-      return { success: false, error: 'Match introuvable' };
-    }
-    
-    const matchData = matchDoc.data();
-    const startTime = matchData.start_time?.toDate ? matchData.start_time.toDate() : null;
-    const predictionsEnabled = matchData.predictions_enabled !== false;
-    if (matchData.status !== 'scheduled' || !predictionsEnabled || !startTime || startTime.getTime() <= Date.now()) {
-      return { success: false, error: 'Les pronostics sont fermés pour ce match' };
-    }
-    
-    // Créer le pronostic
-    await addDoc(pronosticsRef, {
-      user_ref: doc(db, 'users', userId),
-      match_ref: doc(db, 'matches', matchId),
-      user_id: userId,
-      match_id: matchId,
-      prediction,
-      submitted_at: serverTimestamp(),
-      status: 'pending',
-      user_name: userName,
-    });
-    
-    console.log('✅ Pronostic enregistré');
-    return { success: true };
-  } catch (error) {
-    console.error('Erreur soumission pronostic:', error);
-    return { success: false, error: 'Erreur lors de la soumission' };
-  }
+  // Les points sont convertibles en argent ; soumission désactivée tant que
+  // le serveur ne contrôle pas l'identité, la date et l'unicité.
+  return { success: false, error: 'Nouveaux pronostics temporairement indisponibles.' };
 }
 
 async function hasSubmittedPredictionToday(userId: string): Promise<boolean> {

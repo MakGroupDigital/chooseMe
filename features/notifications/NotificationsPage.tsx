@@ -21,6 +21,7 @@ const NotificationsPage: React.FC = () => {
   }, [authLoading, currentUser, navigate]);
 
   useEffect(() => {
+    setNotifications([]);
     if (!currentUser) return;
     const unsub = listenUserNotifications(currentUser.uid, setNotifications);
     return () => unsub();

@@ -1,3 +1,4 @@
+import { publicShareUrl } from './mediaAuth';
 import { PerformanceVideo } from './performanceService';
 
 /**
@@ -9,7 +10,8 @@ export async function sharePerformanceVideo(
   userId: string
 ): Promise<void> {
   // Créer l'URL de la vidéo
-  const videoUrl = `${window.location.origin}/#/performance/${userId}/${video.createdAt?.seconds || Date.now()}`;
+  if (!video.id) throw new Error('Vidéo introuvable');
+  const videoUrl = publicShareUrl(`/video/${encodeURIComponent(video.docPath || video.id)}`);
   
   // Créer le texte de partage
   const title = `${userName} - Performance ChooseMe`;
@@ -143,7 +145,7 @@ export async function shareProfile(
   userType: string,
   stats?: { matchesPlayed?: number; goals?: number; assists?: number }
 ): Promise<void> {
-  const profileUrl = `${window.location.origin}/#/profile/${userId}`;
+  const profileUrl = publicShareUrl(`/athlete/${encodeURIComponent(userId)}`);
   
   let text = `Découvrez le profil de ${userName} sur ChooseMe !\n\n`;
   
@@ -178,51 +180,22 @@ export async function shareProfile(
  * Partage une vidéo du feed avec lien dynamique
  */
 export async function shareVideoPost(
-  videoId: string,
-  userName: string,
-  caption: string,
-  videoUrl: string,
-  thumbnailUrl: string,
-  hashtags: string[]
-): Promise<void> {
-  try {
-    const shareUrl = `${window.location.origin}/video/${videoId}`;
-    const hashtagsText = hashtags.length > 0 ? '\n\n' + hashtags.map(tag => `#${tag}`).join(' ') : '';
-    const shareText = `🎬 Découvrez la performance de @${userName} sur Choose Me!\n\n${caption}${hashtagsText}\n\n👉 Regardez la vidéo:`;
-
-    if (navigator.share) {
-      await navigator.share({
-        title: `Performance de ${userName} - Choose Me`,
-        text: shareText,
-        url: shareUrl,
-      });
-      console.log('✅ Vidéo partagée avec succès');
-    } else {
-      // Fallback: copier le lien
-      const fullText = `${shareText}\n${shareUrl}`;
-      await navigator.clipboard.writeText(fullText);
-      
-      // Afficher un toast de confirmation
-      showToast('✅ Lien copié dans le presse-papiers !');
-    }
-  } catch (error) {
-    if ((error as Error).name !== 'AbortError') {
-      console.error('❌ Erreur lors du partage:', error);
-      
-      // Fallback: copier dans le presse-papiers
-      try {
-        const shareUrl = `${window.location.origin}/video/${videoId}`;
-        const hashtagsText = hashtags.length > 0 ? '\n\n' + hashtags.map(tag => `#${tag}`).join(' ') : '';
-        const shareText = `🎬 Découvrez la performance de @${userName} sur Choose Me!\n\n${caption}${hashtagsText}\n\n👉 Regardez la vidéo:\n${shareUrl}`;
-        
-        await navigator.clipboard.writeText(shareText);
-        showToast('✅ Lien copié dans le presse-papiers !');
-      } catch (clipboardError) {
-        console.error('❌ Erreur copie presse-papiers:', clipboardError);
-        showToast('❌ Impossible de partager la vidéo');
-      }
-    }
+  videoId: string, userName: string, caption: string, videoUrl: string, thumbnailUrl: string, hashtags: string[]
+): Promise<boolean> {
+  let shareUrl: string;
+  try {shareUrl=publicShareUrl(`/video/${encodeURIComponent(videoId)}`);} catch {return false;}
+  const hashtagsText=hashtags.length ? "\n\n"+hashtags.map(tag=>`#${tag}`).join(" ") : "";
+  const shareText=`🎬 Découvrez la performance de @${userName} sur Choose Me!\n\n${caption}${hashtagsText}\n\n👉 Regardez la vidéo:`;
+  if (navigator.share) {
+    try {await navigator.share({title:`Performance de ${userName} - Choose Me`,text:shareText,url:shareUrl});return true;}
+    catch(error) {if ((error as Error).name==="AbortError") return false;}
   }
+  try {
+    if (!navigator.clipboard) return false;
+    await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
+    showToast("✅ Lien copié dans le presse-papiers !");
+    return true;
+  } catch {showToast("❌ Impossible de partager la vidéo");return false;}
 }
 
 /**

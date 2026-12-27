@@ -1,11 +1,35 @@
-import { collectionGroup, getDocs, query, orderBy, collection, getDoc, doc } from 'firebase/firestore';
-import { getFirestoreDb } from './firebase';
+import { hasOwnLike, normalizeLikeCount } from '../utils/likes';
+import { collectionGroup, getDocs, getDoc, doc } from 'firebase/firestore';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 import type { FeedPost } from '../types';
 import { sortVideosByAlgorithm } from './feedAlgorithm';
 import { normalizeEngagementCount } from '../utils/engagement';
 
 // Cache pour les infos utilisateur
-const userCache = new Map<string, { displayName: string; avatarUrl: string }>();
+type UserInfo = { displayName: string; avatarUrl: string };
+const userCache = new Map<string, { info: UserInfo; at: number }>();
+const USER_CACHE_TTL = 5 * 60_000;
+const PLACEHOLDER_AVATAR = "/assets/images/app_launcher_icon.png";
+
+export function normalizeFeedDate(...values: unknown[]): string {
+  for (const value of values) {
+    try {
+      const v = value as any;
+      const raw = typeof v?.toDate === "function" ? v.toDate()
+        : typeof v?.seconds === "number" ? new Date(v.seconds * 1000)
+        : typeof v === "number" && Number.isFinite(v) ? new Date(Math.abs(v) < 1e12 ? v * 1000 : v)
+        : typeof v === "string" && v.trim() ? new Date(v) : null;
+      if (raw && Number.isFinite(raw.getTime())) return raw.toISOString();
+    } catch { /* essayer le champ suivant */ }
+  }
+  // Une date absente ne doit pas donner artificiellement un bonus de nouveauté.
+  return new Date(0).toISOString();
+}
+
+const canonicalUser = (path: string, source: string): string | null => {
+  const parts = path.split("/");
+  return parts.length === 4 && ["users", "user"].includes(parts[0]) && parts[2] === source ? parts[1] : null;
+};
 
 const VIDEO_URL_FIELDS = [
   'cloudinaryUrl',
@@ -64,7 +88,9 @@ const findUrlInValue = (value: unknown, preferCloudinary: boolean, depth = 0): s
 
   if (!isPlainObject(value) || depth > 4) return null;
 
-  const values = Array.isArray(value) ? value : Object.values(value);
+  const values = Array.isArray(value) ? value : Object.entries(value)
+    .filter(([field]) => !/^(legacyFirebaseStorageUrls|userAvatar|avatarUrl|photoUrl|post_photo|thumbnail|thumbnailUrl|poster|posterUrl)$/i.test(field))
+    .map(([, item]) => item);
   const fallbackUrls: string[] = [];
 
   for (const item of values) {
@@ -84,7 +110,7 @@ const findUrlInValue = (value: unknown, preferCloudinary: boolean, depth = 0): s
   return preferCloudinary ? fallbackUrls[0] || null : null;
 };
 
-const getVideoUrl = (data: Record<string, any>): string => {
+export const getVideoUrl = (data: Record<string, any>): string => {
   const directCandidates = VIDEO_URL_FIELDS
     .map((field) => data[field])
     .filter((value) => typeof value === 'string' && value.trim()) as string[];
@@ -98,11 +124,17 @@ const getVideoUrl = (data: Record<string, any>): string => {
     if (isPlayableVideoUrl(value)) return value.trim();
   }
 
-  return findUrlInValue(data, true) || '';
+  // Limiter la récupération historique aux champs média, jamais aux sauvegardes
+  // Firebase ou aux avatars qui pourraient être confondus avec une vidéo.
+  for (const field of [...VIDEO_URL_FIELDS, "media", "videoData", "attachment"]) {
+    const found = findUrlInValue(data[field], true);
+    if (found) return found;
+  }
+  return "";
 };
 
 // Anciennes publications photo stockées comme « vidéo » (marquées par la migration Cloudinary).
-const isPhotoPost = (data: Record<string, any>, url: string): boolean =>
+export const isPhotoPost = (data: Record<string, any>, url: string): boolean =>
   data?.mediaType === 'image' || url.includes('/image/upload/');
 
 // Un document mal formé ne doit jamais vider tout le fil.
@@ -115,7 +147,7 @@ const safeGetVideoUrl = (data: Record<string, any>, path: string): string => {
   }
 };
 
-const getThumbnailUrl = (data: Record<string, any>, fallback = ''): string => {
+export const getThumbnailUrl = (data: Record<string, any>, fallback = ''): string => {
   for (const field of THUMBNAIL_FIELDS) {
     const value = data[field];
     if (typeof value === 'string' && value.trim()) return value.trim();
@@ -139,7 +171,9 @@ const getCommentCount = (data: Record<string, any>): number =>
 /**
  * Récupère les infos utilisateur avec cache
  */
-async function getUserInfo(userId: string, db: any): Promise<{ displayName: string; avatarUrl: string }> {
+async function getUserInfo(userId: string, db: any): Promise<UserInfo> {
+  const cached = userCache.get(userId);
+  if (cached && Date.now() - cached.at < USER_CACHE_TTL) return cached.info;
   try {
     const userDoc = await getDoc(doc(db, 'users', userId));
     if (userDoc.exists()) {
@@ -163,7 +197,7 @@ async function getUserInfo(userId: string, db: any): Promise<{ displayName: stri
           userData.photo ||
           ''
       };
-      userCache.set(userId, info);
+      userCache.set(userId, { info, at: Date.now() });
       return info;
     }
   } catch (e) {
@@ -174,7 +208,7 @@ async function getUserInfo(userId: string, db: any): Promise<{ displayName: stri
     displayName: '',
     avatarUrl: ''
   };
-  userCache.set(userId, defaultInfo);
+  // Ne pas mémoriser un échec réseau comme un profil vide.
   return defaultInfo;
 }
 
@@ -185,21 +219,35 @@ export async function fetchVideoFeed(options?: {
   userId?: string;
   followingUsers?: Set<string>;
   recentlySeenVideos?: Set<string>;
+  onProfilesHydrated?: (profiles: ReadonlyMap<string, UserInfo>) => void;
+  onLikedPosts?: (paths: ReadonlySet<string>) => void;
 }): Promise<FeedPost[]> {
   const db = getFirestoreDb();
 
   try {
     const allVideos: FeedPost[] = [];
-    const userInfoPromises = new Map<string, Promise<{ displayName: string; avatarUrl: string }>>();
+    const likedPaths = new Set<string>();
+    const requestUid = options?.onLikedPosts && options.userId && getFirebaseAuth().currentUser?.uid === options.userId
+      ? options.userId : undefined;
+    const collectOwnLike = (path: string, data: Record<string, any>) => {
+      if (requestUid && hasOwnLike(data.likes,requestUid,db)) likedPaths.add(path);
+    };
+    // Firestore orderBy exclut les publications historiques dont la date est absente.
+    // Le classement ci-dessous est déjà local, donc interroger toutes les publications
+    // autorisées sans ordre et en parallèle. Chaque source échoue indépendamment.
+    const [performancesResult, publicationResult] = await Promise.allSettled([
+      getDocs(collectionGroup(db, "performances")),
+      getDocs(collectionGroup(db, "publication"))
+    ]);
+    if (performancesResult.status === "rejected" && publicationResult.status === "rejected") {
+      throw new Error("Impossible de lire les publications et les performances.");
+    }
 
     // ========== SOURCE 1 : PERFORMANCES ==========
     console.log('📹 Chargement des vidéos depuis performances...');
     try {
-      const performancesQuery = query(
-        collectionGroup(db, 'performances'),
-        orderBy('createdAt', 'desc')
-      );
-      const performancesSnap = await getDocs(performancesQuery);
+      if (performancesResult.status === "rejected") throw performancesResult.reason;
+      const performancesSnap = performancesResult.value;
 
       for (const docSnap of performancesSnap.docs) {
         const data = docSnap.data() as any;
@@ -207,18 +255,10 @@ export async function fetchVideoFeed(options?: {
         const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;
 
-        // Récupérer l'ID utilisateur depuis le chemin
-        const pathParts = docSnap.ref.path.split('/');
-        const userId = pathParts[1];
-
-        // Récupérer les infos utilisateur EN PARALLÈLE
-        if (!userInfoPromises.has(userId)) {
-          userInfoPromises.set(userId, getUserInfo(userId, db));
-        }
-
-        const createdAt: string = data.createdAt && data.createdAt.toDate
-          ? data.createdAt.toDate().toISOString()
-          : new Date().toISOString();
+        const userId = canonicalUser(docSnap.ref.path, "performances");
+        if (!userId) continue;
+        collectOwnLike(docSnap.ref.path, data);
+        const createdAt = normalizeFeedDate(data.createdAt, data.time_posted, data.created_at, data.date);
 
         const hashtags: string[] = Array.isArray(data.hashtags) 
           ? data.hashtags.filter((t: unknown) => typeof t === 'string' && (t as string).trim().length > 0)
@@ -244,7 +284,7 @@ export async function fetchVideoFeed(options?: {
           url: videoUrl,
           thumbnail: getThumbnailUrl(data, '/assets/images/app_launcher_icon.png'),
           caption: data.caption || data.description || '',
-          likes: normalizeEngagementCount(data.likes),
+          likes: normalizeLikeCount(data.likes,db),
           shares: normalizeEngagementCount(data.shares),
           comments: getCommentCount(data),
           createdAt,
@@ -261,11 +301,8 @@ export async function fetchVideoFeed(options?: {
     // ========== SOURCE 2 : PUBLICATION (Flutter) ==========
     console.log('📹 Chargement des vidéos depuis publication...');
     try {
-      const publicationQuery = query(
-        collectionGroup(db, 'publication'),
-        orderBy('time_posted', 'desc')
-      );
-      const publicationSnap = await getDocs(publicationQuery);
+      if (publicationResult.status === "rejected") throw publicationResult.reason;
+      const publicationSnap = publicationResult.value;
 
       for (const docSnap of publicationSnap.docs) {
         const data = docSnap.data() as any;
@@ -273,18 +310,10 @@ export async function fetchVideoFeed(options?: {
         const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;
 
-        // Récupérer l'ID utilisateur depuis le chemin
-        const pathParts = docSnap.ref.path.split('/');
-        const userId = pathParts[1];
-
-        // Récupérer les infos utilisateur EN PARALLÈLE
-        if (!userInfoPromises.has(userId)) {
-          userInfoPromises.set(userId, getUserInfo(userId, db));
-        }
-
-        const createdAt: string = data.time_posted && data.time_posted.toDate
-          ? data.time_posted.toDate().toISOString()
-          : new Date().toISOString();
+        const userId = canonicalUser(docSnap.ref.path, "publication");
+        if (!userId) continue;
+        collectOwnLike(docSnap.ref.path, data);
+        const createdAt = normalizeFeedDate(data.time_posted, data.createdAt, data.created_at, data.date);
 
         // Hashtags : combiner "ashtag" et "type"
         const hashtags: string[] = [];
@@ -322,7 +351,7 @@ export async function fetchVideoFeed(options?: {
           url: videoUrl,
           thumbnail: getThumbnailUrl(data, data.post_photo || ''),
           caption: data.post_description || '',
-          likes: normalizeEngagementCount(data.likes),
+          likes: normalizeLikeCount(data.likes,db),
           shares: normalizeEngagementCount(data.num_votes),
           comments: getCommentCount(data),
           createdAt,
@@ -336,34 +365,45 @@ export async function fetchVideoFeed(options?: {
       console.warn('⚠️ Erreur chargement publication:', e);
     }
 
-    // Attendre que toutes les infos utilisateur soient chargées EN PARALLÈLE
-    console.log('⏳ Chargement des infos utilisateur...');
-    const userInfoResults = await Promise.all(userInfoPromises.values());
-    const userIds = Array.from(userInfoPromises.keys());
-    
-    // Mettre à jour les vidéos avec les infos utilisateur
-    allVideos.forEach(video => {
-      const userIndex = userIds.indexOf(video.userId);
-      if (userIndex !== -1 && userInfoResults[userIndex]) {
-        const userInfo = userInfoResults[userIndex];
-        // L'avatar du profil doit être la source de vérité: les documents vidéo
-        // peuvent garder une ancienne copie Firebase Storage.
-        video.userName = video.userName || userInfo.displayName || 'Talent';
-        video.userAvatar = userInfo.avatarUrl || video.userAvatar || '/assets/images/app_launcher_icon.png';
-      } else {
-        video.userName = video.userName || 'Talent';
-        video.userAvatar = video.userAvatar || '/assets/images/app_launcher_icon.png';
-      }
-    });
+    // Réponse immédiate après les deux scans; les profils publics ne doivent
+    // pas retarder le premier écran. Réutiliser les profils déjà en cache.
+    const userIds = [...new Set(allVideos.map(video => video.userId))];
+    for (const video of allVideos) {
+      const cached = userCache.get(video.userId);
+      const info = cached && Date.now() - cached.at < USER_CACHE_TTL ? cached.info : undefined;
+      video.userName = video.userName || info?.displayName || "Talent";
+      video.userAvatar = info?.avatarUrl || video.userAvatar || PLACEHOLDER_AVATAR;
+    }
+
+    // Limiter les appels concurrents et mettre à jour uniquement les métadonnées
+    // des avatars/profils, sans relancer ni réordonner le fil en cours.
+    if (options?.onProfilesHydrated) {
+      void (async () => {
+        const pending = userIds.slice();
+        await Promise.all(Array.from({ length: Math.min(8, pending.length) }, async () => {
+          while (pending.length) {
+            const uid = pending.shift()!;
+            const info = await getUserInfo(uid, db);
+            if (info.displayName || info.avatarUrl) {
+              options.onProfilesHydrated?.(new Map([[uid, info]]));
+            }
+          }
+        }));
+      })().catch(() => {});
+    }
 
     console.log(`✅ TOTAL: ${allVideos.length} vidéos chargées (performances + publication)`);
     
     // Appliquer l'algorithme de tri intelligent
     const sortedVideos = sortVideosByAlgorithm(allVideos, options);
+    if (requestUid && getFirebaseAuth().currentUser?.uid === requestUid) {
+      const visiblePaths = new Set(sortedVideos.map(video => video.docPath));
+      options?.onLikedPosts?.(new Set([...likedPaths].filter(path => visiblePaths.has(path))));
+    }
     
     return sortedVideos;
   } catch (e) {
     console.error('❌ Erreur chargement vidéos:', e);
-    return [];
+    throw e;
   }
 }

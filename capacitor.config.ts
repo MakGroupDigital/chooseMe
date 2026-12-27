@@ -6,7 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    cleartext: true
+    cleartext: false
   },
   android: {
     buildOptions: {
@@ -20,7 +20,7 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchShowDuration: 2000,
-      backgroundColor: '#020202',
+      backgroundColor: '#208050',
       showSpinner: false,
       androidSpinnerStyle: 'small',
       spinnerColor: '#19DB8A'

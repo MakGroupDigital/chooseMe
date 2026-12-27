@@ -1,9 +1,13 @@
-import { getFirebaseApp } from './firebase';
-import { getFirestore, collection, addDoc, serverTimestamp, getDocs, onSnapshot, doc, updateDoc, increment, deleteDoc, getDoc } from 'firebase/firestore';
+import { hasStoredMedia } from '../utils/storedMedia';
+import { hasOwnLike, normalizeLikeCount } from '../utils/likes';
+import { mediaAuthHeaders, mediaApiUrl, validateSignedUpload } from './mediaAuth';
+import { getFirebaseApp, getFirebaseAuth } from './firebase';
+import { getFirestore, collection, addDoc, serverTimestamp, getDocs, onSnapshot, doc, updateDoc, increment, deleteDoc, getDoc, runTransaction, arrayUnion } from 'firebase/firestore';
 import { normalizeEngagementCount } from '../utils/engagement';
 
 export interface PerformanceVideo {
   id?: string;
+  docPath?: string;
   userId: string;
   userName: string;
   userAvatar?: string;
@@ -91,10 +95,11 @@ const formatCloudinaryDirectError = (payload: CloudinaryDirectUploadPayload | nu
 };
 
 async function getCloudinarySignedVideoUpload(userId: string): Promise<CloudinarySignedUpload> {
-  const response = await fetch('/api/cloudinary/sign-upload', {
+  const response = await fetch(mediaApiUrl('/api/cloudinary/sign-upload'), {
+    redirect: 'error',
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json', ...await mediaAuthHeaders(userId)
     },
     body: JSON.stringify({ userId, resourceType: 'video' })
   });
@@ -111,7 +116,7 @@ async function getCloudinarySignedVideoUpload(userId: string): Promise<Cloudinar
     !payload.timestamp ||
     !payload.folder ||
     !payload.publicId ||
-    payload.resourceType !== 'video'
+    payload.resourceType !== 'video' || !validateSignedUpload(payload,userId,'video')
   ) {
     const detail = payload && 'detail' in payload && payload.detail ? ` (${payload.detail})` : '';
     const error = payload && 'error' in payload && payload.error ? payload.error : 'Impossible de préparer l’upload Cloudinary.';
@@ -137,6 +142,7 @@ async function postCloudinaryVideoChunk(
   formData.append('api_key', signedUpload.apiKey);
   formData.append('timestamp', String(signedUpload.timestamp));
   formData.append('signature', signedUpload.signature);
+  formData.append('overwrite', 'false');
   formData.append('folder', signedUpload.folder);
   formData.append('public_id', signedUpload.publicId);
 
@@ -202,39 +208,8 @@ async function uploadVideoDirectlyToCloudinary(userId: string, videoBlob: Blob):
 }
 
 async function uploadVideoToCloudinary(userId: string, videoBlob: Blob): Promise<CloudinaryUploadResult> {
-  if (videoBlob.size > SERVER_UPLOAD_LIMIT_BYTES) {
-    return uploadVideoDirectlyToCloudinary(userId, videoBlob);
-  }
-
-  const formData = new FormData();
-  const mimeType = getVideoMimeType(videoBlob);
-  const extension = getVideoExtension(mimeType);
-  const uploadBlob = new Blob([videoBlob], { type: mimeType });
-  formData.append('file', uploadBlob, `performance.${extension}`);
-  formData.append('userId', userId);
-
-  const response = await fetch('/api/performance-media', {
-    method: 'POST',
-    body: formData
-  });
-
-  const payload = await response.json().catch(() => null);
-
-  if (response.status === 413) {
-    return uploadVideoDirectlyToCloudinary(userId, videoBlob);
-  }
-
-  if (!response.ok || !payload?.videoUrl) {
-    const detailValue = typeof payload?.detail === 'string'
-      ? payload.detail
-      : payload?.detail
-        ? JSON.stringify(payload.detail)
-        : '';
-    const detail = detailValue ? ` (${detailValue})` : '';
-    throw new Error(`${payload?.error || 'Impossible d’uploader la vidéo sur Cloudinary.'}${detail}`);
-  }
-
-  return payload as CloudinaryUploadResult;
+  if (videoBlob.size<1 || videoBlob.size>500*1024*1024 || !videoBlob.type.startsWith("video/")) throw new Error("Vidéo invalide (maximum 500 Mo).");
+  return uploadVideoDirectlyToCloudinary(userId,videoBlob);
 }
 
 /**
@@ -279,7 +254,7 @@ export async function uploadPerformanceVideo(
       caption,
       title: title || '',
       createdAt: serverTimestamp(),
-      likes: 0,
+      likes: [],
       comments: 0,
       num_comments: 0,
       shares: 0,
@@ -326,6 +301,7 @@ export async function getUserPerformanceVideos(userId: string): Promise<Performa
       seen.add(key);
       videos.push({
         id: docSnap.id,
+        docPath: docSnap.ref.path,
         userId: data.userId || userId,
         userName: data.userName,
         userAvatar: data.userAvatar,
@@ -334,7 +310,7 @@ export async function getUserPerformanceVideos(userId: string): Promise<Performa
         caption: data.caption,
         title: data.title,
         createdAt: data.createdAt,
-        likes: normalizeEngagementCount(data.likes),
+        likes: normalizeLikeCount(data.likes,db),
         comments: getCommentCount(data),
         shares: normalizeEngagementCount(data.shares),
         processed: data.processed || false,
@@ -385,7 +361,7 @@ export function listenToPerformanceVideos(
             caption: data.caption,
             title: data.title,
             createdAt: data.createdAt,
-            likes: normalizeEngagementCount(data.likes),
+            likes: normalizeLikeCount(data.likes,db),
             comments: getCommentCount(data),
             shares: normalizeEngagementCount(data.shares),
             processed: data.processed || false,
@@ -427,57 +403,41 @@ export function listenToPerformanceVideos(
 /**
  * Incrémente le compteur de partages d'une vidéo
  */
-export async function incrementVideoShares(userId: string, videoId: string): Promise<void> {
-  try {
-    const db = getFirestore(getFirebaseApp());
-    const videoRef = doc(db, 'users', userId, 'performances', videoId);
-    
-    await updateDoc(videoRef, {
-      shares: increment(1)
-    });
-    
-    console.log('✅ Compteur de partages incrémenté pour la vidéo:', videoId);
-  } catch (e) {
-    console.error('❌ Erreur lors de l\'incrémentation des partages:', e);
-    // Ne pas bloquer le partage si l'incrémentation échoue
-  }
+function exactEngagementRef(ownerId:string, videoId:string, docPath?:string) {
+  const parts=docPath?.split("/") || [];
+  if (!getFirebaseAuth().currentUser?.uid || !ownerId || !videoId || parts.length!==4 ||
+      !["user","users"].includes(parts[0]) || parts[1]!==ownerId ||
+      !["publication","performances"].includes(parts[2]) || parts[3]!==videoId) throw new Error("Publication non vérifiée.");
+  return {ref:doc(getFirestore(getFirebaseApp()),docPath!), legacy:parts[2]==="publication"};
 }
-
-/**
- * Incrémente le compteur de likes d'une vidéo
- */
-export async function incrementVideoLikes(userId: string, videoId: string): Promise<void> {
+export async function incrementVideoShares(userId: string, videoId: string, docPath?: string): Promise<boolean> {
   try {
-    const db = getFirestore(getFirebaseApp());
-    const videoRef = doc(db, 'users', userId, 'performances', videoId);
-    
-    await updateDoc(videoRef, {
-      likes: increment(1)
-    });
-    
-    console.log('✅ Compteur de likes incrémenté pour la vidéo:', videoId);
-  } catch (e) {
-    console.error('❌ Erreur lors de l\'incrémentation des likes:', e);
-  }
+    const {ref,legacy}=exactEngagementRef(userId,videoId,docPath);
+    await updateDoc(ref, legacy ? {shares:increment(1),num_votes:increment(1)} : {shares:increment(1)});
+    return true;
+  } catch { return false; }
 }
-
-/**
- * Incrémente le compteur de commentaires d'une vidéo
- */
-export async function incrementVideoComments(userId: string, videoId: string): Promise<void> {
+export async function incrementVideoLikes(userId: string, videoId: string, docPath?: string): Promise<boolean> {
   try {
-    const db = getFirestore(getFirebaseApp());
-    const videoRef = doc(db, 'users', userId, 'performances', videoId);
-    
-    await updateDoc(videoRef, {
-      comments: increment(1),
-      num_comments: increment(1)
+    const {ref}=exactEngagementRef(userId,videoId,docPath);
+    const uid=getFirebaseAuth().currentUser?.uid;
+    return await runTransaction(getFirestore(getFirebaseApp()),async tx=>{
+      const snap=await tx.get(ref);
+      if (!snap.exists() || !uid || getFirebaseAuth().currentUser?.uid!==uid) return false;
+      const likes=snap.data().likes;
+      if (hasOwnLike(likes,uid,snap.ref.firestore)) return false;
+      // Ne pas détruire les compteurs numériques historiques : seule une migration
+      // documentée pourra leur attribuer des auteurs fiables.
+      if (!Array.isArray(likes)&&normalizeEngagementCount(likes)>0) return false;
+      tx.update(ref,{likes:arrayUnion(uid)});
+      return true;
     });
-    
-    console.log('✅ Compteur de commentaires incrémenté pour la vidéo:', videoId);
-  } catch (e) {
-    console.error('❌ Erreur lors de l\'incrémentation des commentaires:', e);
-  }
+  } catch {return false;}
+}
+export async function incrementVideoComments(userId: string, videoId: string, docPath?: string): Promise<boolean> {
+  // Un compteur commentaire est pris en charge par le lot atomique de commentService.
+  // N’autoriser aucune augmentation sans le commentaire correspondant.
+  return false;
 }
 
 export async function updatePerformanceVideo(
@@ -501,28 +461,11 @@ export async function updatePerformanceVideo(
 }
 
 export async function deletePerformanceVideo(userId: string, videoId: string): Promise<void> {
-  try {
-    const db = getFirestore(getFirebaseApp());
-    const videoRef = doc(db, 'users', userId, 'performances', videoId);
-    const snap = await getDoc(videoRef);
-    const data = snap.data() as any;
-
-    if (data?.cloudinaryPublicId) {
-      await fetch('/api/cloudinary/delete-media', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          publicId: data.cloudinaryPublicId,
-          resourceType: 'video'
-        })
-      }).catch((error) => {
-        console.warn('Suppression Cloudinary ignorée:', error);
-      });
-    }
-
-    await deleteDoc(videoRef);
-  } catch (e) {
-    console.error('❌ Erreur suppression vidéo:', e);
-    throw new Error('Impossible de supprimer la vidéo.');
-  }
+  if(!userId||getFirebaseAuth().currentUser?.uid!==userId||!videoId)throw new Error('Suppression non autorisée.');
+  const db=getFirestore(getFirebaseApp());
+  const videoRef=doc(db,'users',userId,'performances',videoId);
+  const snap=await getDoc(videoRef);
+  if(!snap.exists())throw new Error('Publication introuvable; suppression non confirmée.');
+  if(hasStoredMedia(snap.data()))throw new Error('Suppression définitive du média temporairement indisponible. La publication et le média sont conservés.');
+  await deleteDoc(videoRef);
 }

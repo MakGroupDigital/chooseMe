@@ -1,3 +1,4 @@
+import { mediaAuthHeaders, mediaApiUrl } from './mediaAuth';
 import {
   addDoc,
   collection,
@@ -5,13 +6,16 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  getDoc,
+  getCountFromServer,
+  where,
   limit,
   query,
   serverTimestamp,
   updateDoc
 } from 'firebase/firestore';
 import { UserType } from '../types';
-import { getFirestoreDb } from './firebase';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 
 export interface AdminUser {
   id: string;
@@ -48,6 +52,7 @@ export interface AdminDashboardData {
     totalBalance: number;
     pendingWithdrawals: number;
     transactionCount: number;
+    available?: boolean;
   };
   partnerships: {
     count: number;
@@ -148,9 +153,10 @@ const migrateRemoteVideoToCloudinary = async (payload: {
   ownerId: string;
   docId: string;
 }) => {
-  const response = await fetch('/api/cloudinary/remote-video', {
+  const response = await fetch(mediaApiUrl('/api/cloudinary/remote-video'), {
+    redirect: 'error',
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...await mediaAuthHeaders() },
     body: JSON.stringify(payload)
   });
 
@@ -176,6 +182,10 @@ const migrateRemoteVideoToCloudinary = async (payload: {
 
 export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
   const db = getFirestoreDb();
+  const currentUid = getFirebaseAuth().currentUser?.uid;
+  if (!currentUid) throw new Error('Connexion administrateur requise.');
+  const profile = await getDoc(doc(db, 'users', currentUid));
+  if (!profile.exists() || ![profile.data().role, profile.data().type].includes('admin') && profile.data().isAdmin !== true) throw new Error('Accès administrateur refusé.');
 
   const [
     usersSnap,
@@ -185,6 +195,7 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     reportagesSnap,
     walletsSnap,
     transactionsSnap,
+    pendingWithdrawalsCount,
     partnersSnap,
     supportSnap,
     predictionsSnap
@@ -195,7 +206,8 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     safeGetDocs(query(collectionGroup(db, 'publication'), limit(80))),
     safeGetDocs(query(collection(db, 'reportage'), limit(40))),
     safeGetDocs(collection(db, 'wallets')),
-    safeGetDocs(query(collection(db, 'transactions'), limit(120))),
+    getCountFromServer(collection(db, 'transactions')).then(r => r.data().count).catch(() => null),
+    getCountFromServer(query(collection(db, 'withdrawals'), where('status', '==', 'pending'))).then(r => r.data().count).catch(() => null),
     safeGetDocs(query(collection(db, 'partnerships'), limit(40))),
     safeGetDocs(query(collection(db, 'supportTickets'), limit(50))),
     safeGetDocs(query(collection(db, 'adminPredictions'), limit(80)))
@@ -288,11 +300,10 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
   });
 
   let totalBalance = 0;
-  let pendingWithdrawals = 0;
+  const pendingWithdrawals = pendingWithdrawalsCount ?? 0;
   walletsSnap?.docs.forEach((docSnap: any) => {
     const data = docSnap.data() as any;
-    totalBalance += asNumber(data?.balance ?? data?.solde);
-    pendingWithdrawals += asNumber(data?.pendingWithdrawals ?? data?.retraitsEnAttente);
+    totalBalance += asNumber(data?.points);
   });
 
   const partnerItems = (partnersSnap?.docs || []).map((docSnap: any) => {
@@ -336,7 +347,8 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
       walletCount: walletsSnap?.size || 0,
       totalBalance,
       pendingWithdrawals,
-      transactionCount: transactionsSnap?.size || 0
+      transactionCount: transactionsSnap ?? 0,
+      available: walletsSnap !== null && transactionsSnap !== null && pendingWithdrawalsCount !== null
     },
     partnerships: {
       count: partnerItems.length,

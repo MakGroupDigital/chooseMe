@@ -291,6 +291,7 @@ const AthletePublicProfilePage: React.FC<{ viewerType?: UserType }> = ({ viewerT
                     caption={video.caption}
                     isHD={video.processed}
                     videoId={video.id}
+                    docPath={video.docPath}
                     userId={video.userId}
                     title={video.caption || `Vidéo de ${profile.displayName}`}
                     description={`Performance de ${profile.displayName}`}
@@ -298,7 +299,7 @@ const AthletePublicProfilePage: React.FC<{ viewerType?: UserType }> = ({ viewerT
                     onShare={async () => {
                       if (video.id && video.userId) {
                         const { incrementVideoShares } = await import('../../services/performanceService');
-                        await incrementVideoShares(video.userId, video.id);
+                        await incrementVideoShares(video.userId, video.id, video.docPath);
                       }
                     }}
                     className="w-full h-full"

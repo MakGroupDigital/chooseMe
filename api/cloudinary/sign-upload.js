@@ -1,3 +1,5 @@
+import { checkMediaCors } from '../../server-utils/mediaCors.js';
+import { authenticateMediaRequest } from '../../server-utils/mediaAuth.js';
 import { v2 as cloudinary } from 'cloudinary';
 
 const getCloudinaryConfig = () => {
@@ -47,11 +49,14 @@ const parseBody = async (req) => {
 };
 
 export default async function handler(req, res) {
+  if (!checkMediaCors(req,res)) return;
   if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
+    res.setHeader('Allow', 'POST, OPTIONS');
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  const actor = await authenticateMediaRequest(req);
+  if (!actor) return res.status(401).json({error: 'Authentication required'});
   const cloudinaryConfig = getCloudinaryConfig();
   if (!cloudinaryConfig) {
     return res.status(500).json({
@@ -77,16 +82,16 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid Cloudinary resource type' });
   }
 
-  const userId = normalizeCloudinaryFolderSegment(body?.userId || 'anonymous');
-  const folder = resourceType === 'video'
-    ? `choose-me/performances/${userId}`
-    : `choose-me/profiles/${userId}`;
+  if (body?.userId && body.userId !== actor.uid) return res.status(403).json({error: 'Media owner mismatch'});
+  const userId = actor.uid;
+  const folder = body?.scope === 'reportage' ? `choose-me/reportages/${userId}` : resourceType === 'video' ? `choose-me/performances/${userId}` : `choose-me/profiles/${userId}`;
   const publicId = `${resourceType === 'video' ? 'performance' : 'profile'}_${Date.now()}`;
   const timestamp = Math.round(Date.now() / 1000);
   const paramsToSign = {
     folder,
     public_id: publicId,
-    timestamp
+    timestamp,
+    overwrite: false
   };
 
   return res.status(200).json({

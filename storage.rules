@@ -1,0 +1,45 @@
+// Candidate isolated, DO NOT DEPLOY. Legacy chat source paths preserved.
+// Public historical media is deliberately denied until a trusted object/publication
+// mapping is available and the Cloudinary migration compatibility is verified.
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function member(conversationId) {
+      return signedIn()
+        && firestore.exists(/databases/(default)/documents/conversations/$(conversationId))
+        && request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.participants;
+    }
+    function ownerName(fileName) {
+      // UID character restriction prevents interpreting arbitrary UID characters
+      // as a regular expression. Legacy upload object name: timestamp_uid.ext.
+      return signedIn()
+        && request.auth.uid.matches('^[A-Za-z0-9_-]{1,128}$')
+        && fileName.matches('^[0-9]{10,16}_' + request.auth.uid + '[.](mp4|ogg|mp3|png|jpg|webm)$');
+    }
+    function boundedMedia() {
+      return request.resource != null && request.resource.size > 0 && (
+          (request.resource.size <= 10 * 1024 * 1024
+            && request.resource.contentType.matches('^image/(jpeg|png|webp|gif)(;.*)?$'))
+          || (request.resource.size <= 15 * 1024 * 1024
+            && request.resource.contentType.matches('^audio/(webm|mp4|ogg|mpeg|x-m4a)(;.*)?$'))
+          || (request.resource.size <= 50 * 1024 * 1024
+            && request.resource.contentType.matches('^video/(webm|mp4|ogg|quicktime)(;.*)?$'))
+      );
+    }
+
+    match /chat_media/{conversationId}/{fileName} {
+      allow get: if member(conversationId);
+      allow list: if false;
+      allow create: if resource == null && member(conversationId) && ownerName(fileName) && boundedMedia();
+      // Prevent overwrite, ownership/metadata mutation, and arbitrary participant deletion.
+      allow update: if false;
+      allow delete: if member(conversationId) && ownerName(fileName);
+    }
+    match /{other=**} {
+      allow read, write: if false;
+    }
+  }
+}

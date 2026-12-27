@@ -57,6 +57,7 @@ export interface PostComment {
   text: string;
   createdAt: string;
   likes: number;
+  likedByMe?: boolean;
   replies?: PostCommentReply[];
   replyCount?: number;
 }

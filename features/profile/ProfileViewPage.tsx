@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Edit2, MapPin, Share2, Award, Activity, BrainCircuit, Trophy, MessageSquare, UserPlus, Check, AlertCircle, Users, Plus, LogOut, Settings, Trash2, Save, X, Newspaper, FileText, PlayCircle, ImagePlus } from 'lucide-react';
+import { Edit2, MapPin, Share2, Award, Activity, BrainCircuit, Trophy, MessageSquare, UserPlus, Check, AlertCircle, Users, Plus, LogOut, Settings, Trash2, Save, X, Newspaper, FileText, PlayCircle, ImagePlus, Wallet, ShieldCheck, ChevronRight } from 'lucide-react';
 import { UserProfile, UserType } from '../../types';
 import Button from '../../components/Button';
 import CustomVideoPlayer from '../../components/CustomVideoPlayer';
@@ -434,6 +434,30 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
           />
         </div>
 
+        {/* Modules accessibles depuis le profil personnel */}
+        {isOwnProfile && (
+          <section aria-label="Mes modules" className="choose-profile-modules mb-8">
+            <h2 className="mb-3 text-white text-lg font-bold">Mes modules</h2>
+            <div className="choose-profile-module-grid">
+              <button type="button" className="choose-profile-module" onClick={() => navigate('/live-match')}>
+                <span className="choose-profile-module-icon"><Trophy size={23} /></span>
+                <span className="choose-profile-module-copy"><strong>Live & Pronostics</strong><small>Matchs et résultats</small></span>
+                <ChevronRight className="choose-profile-module-arrow" size={18} />
+              </button>
+              {!isPressAccount && <button type="button" className="choose-profile-module" onClick={() => navigate('/wallet')}>
+                <span className="choose-profile-module-icon"><Wallet size={23} /></span>
+                <span className="choose-profile-module-copy"><strong>Portefeuille</strong><small>Solde et historique</small></span>
+                <ChevronRight className="choose-profile-module-arrow" size={18} />
+              </button>}
+              {(user.type === UserType.ADMIN || user.isAdmin === true || user.role === 'admin') && <button type="button" className="choose-profile-module" onClick={() => navigate('/admin')}>
+                <span className="choose-profile-module-icon"><ShieldCheck size={23} /></span>
+                <span className="choose-profile-module-copy"><strong>Administration</strong><small>Gestion ChooseMe</small></span>
+                <ChevronRight className="choose-profile-module-arrow" size={18} />
+              </button>}
+            </div>
+          </section>
+        )}
+
         {/* Dynamic Action Buttons based on Role */}
         {!isOwnProfile && (
           <div className="grid grid-cols-2 gap-4 mb-8">
@@ -619,6 +643,7 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                         caption={video.caption}
                         isHD={video.processed}
                         videoId={video.id}
+                        docPath={video.docPath}
                         userId={video.userId}
                         title={video.title || video.caption || `Vidéo de ${user.displayName}`}
                         description={`Performance de ${user.displayName} - ${user.sport || 'Sport'} ${user.position ? `(${user.position})` : ''}`}
@@ -632,7 +657,7 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
                         onShare={async () => {
                           if (video.id && video.userId) {
                             const { incrementVideoShares } = await import('../../services/performanceService');
-                            await incrementVideoShares(video.userId, video.id);
+                            await incrementVideoShares(video.userId, video.id, video.docPath);
                           }
                         }}
                         className="h-full w-full"

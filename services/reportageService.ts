@@ -1,3 +1,7 @@
+import { hasStoredMedia } from '../utils/storedMedia';
+import { likePost, unlikePost } from './likeService';
+import { likeIdentity, normalizeLikeCount } from '../utils/likes';
+import { mediaAuthHeaders, mediaApiUrl, validateSignedUpload } from './mediaAuth';
 import {
   addDoc,
   arrayRemove,
@@ -13,7 +17,7 @@ import {
   updateDoc,
   deleteDoc
 } from 'firebase/firestore';
-import { getFirestoreDb } from './firebase';
+import { getFirestoreDb, getFirebaseAuth } from './firebase';
 import { createAppNotification } from './notificationService';
 
 export type PressContentKind = 'article' | 'reportage';
@@ -240,8 +244,10 @@ const getCloudinaryTransformedUrl = (
 };
 
 async function postPressMedia(endpoint: string, formData: FormData): Promise<{ response: Response; payload: PressMediaUploadPayload }> {
-  const response = await fetch(endpoint, {
+  const response = await fetch(mediaApiUrl(endpoint), {
+    redirect: 'error',
     method: 'POST',
+    headers: await mediaAuthHeaders(String(formData.get('userId') || '')),
     body: formData
   });
 
@@ -250,12 +256,13 @@ async function postPressMedia(endpoint: string, formData: FormData): Promise<{ r
 }
 
 async function getCloudinarySignedUpload(userId: string, resourceType: 'image' | 'video'): Promise<CloudinarySignedUpload> {
-  const response = await fetch('/api/cloudinary/sign-upload', {
+  const response = await fetch(mediaApiUrl('/api/cloudinary/sign-upload'), {
+    redirect: 'error',
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json'
+      'Content-Type': 'application/json', ...await mediaAuthHeaders(userId)
     },
-    body: JSON.stringify({ userId, resourceType })
+    body: JSON.stringify({ userId, resourceType, scope: 'reportage' })
   });
 
   const payload = await response.json().catch(() => null) as CloudinarySignPayload;
@@ -269,9 +276,9 @@ async function getCloudinarySignedUpload(userId: string, resourceType: 'image' |
     !payload.signature ||
     !payload.timestamp ||
     !payload.folder ||
-    !payload.publicId
+    !payload.publicId || !validateSignedUpload(payload,userId,resourceType,'reportage')
   ) {
-    throw new Error(formatUploadError(payload, 'Impossible de préparer l’upload Cloudinary.'));
+    throw new Error(formatUploadError(payload && 'error' in payload ? payload : null, 'Impossible de préparer l’upload Cloudinary.'));
   }
 
   return payload;
@@ -287,10 +294,11 @@ async function uploadPressMediaDirectly(file: File, userId: string): Promise<Pre
 
   const formData = new FormData();
 
-  formData.append('file', file, file.name || `${resourceType}.${resourceType === 'video' ? 'mp4' : 'jpg'}`);
+  formData.append('file', file, file.name || 'image.jpg');
   formData.append('api_key', signedUpload.apiKey);
   formData.append('timestamp', String(signedUpload.timestamp));
   formData.append('signature', signedUpload.signature);
+  formData.append('overwrite', 'false');
   formData.append('folder', signedUpload.folder);
   formData.append('public_id', signedUpload.publicId);
 
@@ -313,8 +321,8 @@ async function uploadPressMediaDirectly(file: File, userId: string): Promise<Pre
   return {
     provider: 'cloudinary',
     mediaUrl: payload.secure_url,
-    videoUrl: resourceType === 'video' ? payload.secure_url : '',
-    imageUrl: resourceType === 'image' ? thumbnailUrl : '',
+    videoUrl: '',
+    imageUrl: thumbnailUrl,
     secureUrl: payload.secure_url,
     thumbnailUrl,
     publicId,
@@ -341,6 +349,7 @@ async function postCloudinaryChunk(
   formData.append('api_key', signedUpload.apiKey);
   formData.append('timestamp', String(signedUpload.timestamp));
   formData.append('signature', signedUpload.signature);
+  formData.append('overwrite', 'false');
   formData.append('folder', signedUpload.folder);
   formData.append('public_id', signedUpload.publicId);
 
@@ -399,47 +408,20 @@ async function uploadPressVideoInChunks(file: File, signedUpload: CloudinarySign
 }
 
 async function uploadPressMedia(file: File, userId: string): Promise<PressMediaUploadResult> {
-  const endpoint = isVideoFile(file)
-    ? '/api/performance-media'
-    : isImageFile(file)
-      ? '/api/profile-image'
-      : '';
-
-  if (!endpoint) {
-    throw new Error('Le média doit être une image ou une vidéo.');
-  }
-
-  if (file.size > SERVER_UPLOAD_LIMIT_BYTES) {
-    return uploadPressMediaDirectly(file, userId);
-  }
-
-  const formData = isVideoFile(file)
-    ? createVideoFormData(file, userId)
-    : createImageFormData(file, userId);
-  const upload = await postPressMedia(endpoint, formData);
-  const payload = normalizeUploadPayload(upload.payload);
-
-  if (upload.response.status === 413) {
-    return uploadPressMediaDirectly(file, userId);
-  }
-
-  if (!upload.response.ok || !payload) {
-    throw new Error(formatUploadError(upload.payload, 'Impossible d’uploader le média sur Cloudinary.'));
-  }
-
-  return payload;
+  if ((!isVideoFile(file)&&!isImageFile(file))||file.size<1||file.size>500*1024*1024) throw new Error("Média invalide.");
+  return uploadPressMediaDirectly(file,userId);
 }
 
-export async function fetchReportages(): Promise<ReportageItem[]> {
+export async function fetchReportages(throwOnError = false): Promise<ReportageItem[]> {
   const db = getFirestoreDb();
   try {
     const ref = collection(db, 'reportage');
-    const q = query(ref, orderBy('date', 'desc'));
-    const snap = await getDocs(q);
+    const snap = await getDocs(ref);
 
     if (snap.empty) return [];
 
     const items: ReportageItem[] = [];
+    const dates = new Map<string, number>();
     snap.forEach((docSnap) => {
       const data = docSnap.data() as any;
       const videoUrl = getString(data.video, data.videoUrl, data.cloudinaryUrl, data.secure_url);
@@ -449,8 +431,11 @@ export async function fetchReportages(): Promise<ReportageItem[]> {
       const title = getString(data.titre, data.title, 'Reportage');
       const detail = getString(data.detail, data.description, data.content);
       if (!title && !detail && !mediaUrl) return;
-      const likedBy = Array.isArray(data.likes) ? data.likes.filter((id: unknown) => typeof id === 'string') : [];
+      const likedBy: string[] = Array.isArray(data.likes) ? [...new Set<string>(data.likes.map((value:unknown)=>likeIdentity(value,db)).filter((v:unknown): v is string=>typeof v==='string'))] : [];
 
+      const rawDate = data.date || data.createdAt;
+      const milliseconds = typeof rawDate?.toMillis === 'function' ? rawDate.toMillis() : new Date(rawDate || 0).getTime();
+      dates.set(docSnap.id, Number.isFinite(milliseconds) ? milliseconds : 0);
       items.push({
         id: docSnap.id,
         title,
@@ -464,7 +449,7 @@ export async function fetchReportages(): Promise<ReportageItem[]> {
         reporterId: getString(data.reporterId, data.authorId, data.userId),
         date: formatDate(data.date || data.createdAt),
         category: getString(data.category, data.categorie, 'Sport'),
-        likes: countLikes(data.likes),
+        likes: normalizeLikeCount(data.likes,db),
         likedBy,
         shares: typeof data.shares === 'number' ? data.shares : 0,
         comments: countNumber(data.num_comments, data.comments, data.commentCount, data.commentsCount),
@@ -475,14 +460,17 @@ export async function fetchReportages(): Promise<ReportageItem[]> {
       });
     });
 
-    return items;
+    return items.sort((a,b) => (dates.get(b.id) || 0) - (dates.get(a.id) || 0));
   } catch (e) {
     console.error('Erreur chargement reportages Firestore:', e);
+    if (throwOnError) throw e;
     return [];
   }
 }
 
 export async function createPressContent(input: CreatePressContentInput): Promise<string> {
+  if (!input.authorId || getFirebaseAuth().currentUser?.uid !== input.authorId) throw new Error('Session invalide.');
+  if (!input.title.trim() || !input.detail.trim()) throw new Error('Titre et description requis.');
   const db = getFirestoreDb();
   let media: PressMediaUploadResult | null = null;
 
@@ -491,6 +479,7 @@ export async function createPressContent(input: CreatePressContentInput): Promis
   }
 
   const mediaType: PressMediaType = media?.resourceType === 'video' ? 'video' : media?.resourceType === 'image' ? 'image' : 'none';
+  if (getFirebaseAuth().currentUser?.uid !== input.authorId) throw new Error('Session invalide.');
   const docRef = await addDoc(collection(db, 'reportage'), {
     kind: input.kind,
     type: input.kind,
@@ -533,27 +522,14 @@ export async function createPressContent(input: CreatePressContentInput): Promis
   return docRef.id;
 }
 
-const deleteCloudinaryMedia = async (publicId?: string, resourceType?: 'image' | 'video') => {
-  if (!publicId) return;
-
-  await fetch('/api/cloudinary/delete-media', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      publicId,
-      resourceType: resourceType || 'image'
-    })
-  }).catch((error) => {
-    console.warn('Suppression Cloudinary presse ignorée:', error);
-  });
-};
-
 export async function updatePressContent(input: UpdatePressContentInput): Promise<void> {
   const db = getFirestoreDb();
   const itemRef = doc(db, input.item.docPath || `reportage/${input.item.id}`);
   const snap = await getDoc(itemRef);
   const existing = snap.data() as any;
+  if (!snap.exists() || getFirebaseAuth().currentUser?.uid!==input.authorId || existing?.reporterId!==input.authorId) throw new Error('Publication non autorisée.');
   let media: PressMediaUploadResult | null = null;
+  if ((input.removeMedia || input.mediaFile) && hasStoredMedia(existing)) throw new Error('Remplacement ou retrait du média temporairement indisponible. Le média existant est conservé.');
 
   if (input.mediaFile) {
     media = await uploadPressMedia(input.mediaFile, input.authorId);
@@ -600,55 +576,26 @@ export async function updatePressContent(input: UpdatePressContentInput): Promis
 
   await updateDoc(itemRef, updates);
 
-  if (shouldClearMedia) {
-    await deleteCloudinaryMedia(
-      getString(existing?.cloudinaryPublicId, existing?.publicId, input.item.cloudinaryPublicId),
-      existing?.resourceType === 'image' || existing?.resourceType === 'video'
-        ? existing.resourceType
-        : input.item.resourceType
-    );
-  }
+
 }
 
 export async function deletePressContent(item: ReportageItem): Promise<void> {
-  const db = getFirestoreDb();
-  const itemRef = doc(db, item.docPath || `reportage/${item.id}`);
-  const snap = await getDoc(itemRef);
-  const data = snap.data() as any;
-
-  await deleteCloudinaryMedia(
-    getString(data?.cloudinaryPublicId, data?.publicId, item.cloudinaryPublicId),
-    data?.resourceType === 'image' || data?.resourceType === 'video'
-      ? data.resourceType
-      : item.resourceType
-  );
+  const uid=getFirebaseAuth().currentUser?.uid;
+  const path=item.docPath||`reportage/${item.id}`;
+  if(!uid||path!==`reportage/${item.id}`)throw new Error('Publication non autorisée.');
+  const db=getFirestoreDb();const itemRef=doc(db,path);const snap=await getDoc(itemRef);
+  if(!snap.exists())throw new Error('Publication introuvable; suppression non confirmée.');
+  const data=snap.data();
+  if(data.reporterId!==uid)throw new Error('Publication non autorisée.');
+  if(hasStoredMedia(data))throw new Error('Suppression définitive du média temporairement indisponible. La publication et le média sont conservés.');
   await deleteDoc(itemRef);
 }
 
 export async function toggleReportageLike(item: ReportageItem, userId: string, isLiked: boolean): Promise<void> {
-  const db = getFirestoreDb();
-  const itemRef = doc(db, item.docPath || `reportage/${item.id}`);
-  await updateDoc(itemRef, {
-    likes: isLiked ? arrayRemove(userId) : arrayUnion(userId),
-    updatedAt: serverTimestamp()
-  });
-
-  if (!isLiked && item.reporterId && item.reporterId !== userId) {
-    try {
-      await createAppNotification({
-        type: 'like',
-        recipientId: item.reporterId,
-        actorId: userId,
-        title: item.kind === 'article' ? 'Article aimé' : 'Reportage aimé',
-        body: `Votre ${item.kind === 'article' ? 'article' : 'reportage'} a reçu un like.`,
-        data: {
-          docPath: item.docPath || `reportage/${item.id}`
-        }
-      });
-    } catch (error) {
-      console.warn('Notification de like presse indisponible:', error);
-    }
-  }
+  const path = item.docPath || `reportage/${item.id}`;
+  if(path !== `reportage/${item.id}`) throw new Error("Publication non vérifiée.");
+  if(isLiked) await unlikePost(path,userId);
+  else await likePost(path,userId);
 }
 
 export async function incrementReportageShare(item: ReportageItem): Promise<void> {

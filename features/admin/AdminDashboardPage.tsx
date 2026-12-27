@@ -44,7 +44,7 @@ const emptyData: AdminDashboardData = {
   users: [],
   content: [],
   reportages: [],
-  finance: { walletCount: 0, totalBalance: 0, pendingWithdrawals: 0, transactionCount: 0 },
+  finance: { walletCount: 0, totalBalance: 0, pendingWithdrawals: 0, transactionCount: 0, available: false },
   partnerships: { count: 0, pending: 0, items: [] },
   support: { open: 0, urgent: 0, items: [] },
   predictions: { count: 0, pending: 0, items: [] },
@@ -93,6 +93,9 @@ const AdminDashboardPage: React.FC = () => {
     setLoading(true);
     try {
       setData(await fetchAdminDashboardData());
+    } catch (error) {
+      console.error("Accès administrateur ou lecture indisponible", error);
+      setData(emptyData);
     } finally {
       setLoading(false);
     }
@@ -290,7 +293,7 @@ const AdminDashboardPage: React.FC = () => {
                   </div>
                 </Section>
                 <Section title="File des pronostics" icon={<Activity size={18} />}>
-                  <List items={data.predictions.items} render={(item) => (
+                  <List<AdminPrediction> items={data.predictions.items} render={(item) => (
                     <div className="flex items-center justify-between gap-3">
                       <button onClick={() => setPanel({ type: 'prediction', item })} className="text-left">
                         <p className="font-bold">{item.title}</p>
@@ -340,7 +343,7 @@ const ContentTable = ({ items, savingId, setPanel, run }: { items: AdminContentI
 
 const List = <T extends { id: string }>({ items, render }: { items: T[]; render: (item: T) => React.ReactNode }) => <div className="space-y-3">{items.length === 0 && <p className="rounded-2xl bg-black/25 p-6 text-center text-sm text-white/40">Aucune donnée.</p>}{items.map((item) => <div key={item.id} className="rounded-2xl border border-white/10 bg-black/25 p-4">{render(item)}</div>)}</div>;
 
-const FinanceView = ({ data }: { data: AdminDashboardData }) => <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric icon={<CircleDollarSign size={22} />} label="Solde wallets" value={n(data.finance.totalBalance)} onClick={() => {}} /><Metric icon={<BadgeCheck size={22} />} label="Wallets" value={n(data.finance.walletCount)} tone="blue" onClick={() => {}} /><Metric icon={<AlertTriangle size={22} />} label="Retraits attente" value={n(data.finance.pendingWithdrawals)} tone="orange" onClick={() => {}} /><Metric icon={<Activity size={22} />} label="Transactions" value={n(data.finance.transactionCount)} tone="blue" onClick={() => {}} /></div>;
+const FinanceView = ({ data }: { data: AdminDashboardData }) => <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric icon={<CircleDollarSign size={22} />} label="Solde wallets (points)" value={data.finance.available ? n(data.finance.totalBalance) : "Indisponible"} onClick={() => {}} /><Metric icon={<BadgeCheck size={22} />} label="Wallets" value={data.finance.available ? n(data.finance.walletCount) : "Indisponible"} tone="blue" onClick={() => {}} /><Metric icon={<AlertTriangle size={22} />} label="Retraits attente" value={data.finance.available ? n(data.finance.pendingWithdrawals) : "Indisponible"} tone="orange" onClick={() => {}} /><Metric icon={<Activity size={22} />} label="Transactions" value={data.finance.available ? n(data.finance.transactionCount) : "Indisponible"} tone="blue" onClick={() => {}} /></div>;
 const PartnerView = ({ data }: { data: AdminDashboardData }) => <Section title="Partenariats" icon={<BriefcaseBusiness size={18} />}><List items={data.partnerships.items} render={(item) => <div className="flex justify-between gap-3"><div><p className="font-bold">{item.name}</p><p className="text-xs text-white/45">{item.contact || 'Contact non renseigné'}</p></div><Pill tone={item.status.includes('attente') ? 'warn' : 'good'}>{item.status}</Pill></div>} /></Section>;
 const SupportView = ({ data, savingId, title, message, setTitle, setMessage, createSupport }: any) => <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]"><Section title="Créer une assistance" icon={<Headphones size={18} />}><div className="space-y-3"><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Sujet" className="field" /><textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={6} placeholder="Message" className="field min-h-28 py-3" /><button onClick={createSupport} disabled={savingId === 'support'} className="h-11 rounded-2xl bg-[#19DB8A] px-4 text-sm font-black text-black">Créer le ticket</button></div></Section><Section title="Tickets assistance" icon={<Headphones size={18} />}><List items={data.support.items} render={(item: any) => <div className="flex justify-between gap-3"><div><p className="font-bold">{item.subject}</p><p className="text-xs text-white/45">{item.userName}</p></div><Pill tone={item.priority === 'urgent' ? 'bad' : 'warn'}>{item.status} · {item.priority}</Pill></div>} /></Section></div>;
 const InfraView = ({

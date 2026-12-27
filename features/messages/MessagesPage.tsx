@@ -151,6 +151,8 @@ const MessagesPage: React.FC = () => {
   const [conversations, setConversations] = useState<ChatConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(conversationId || null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messagesContext, setMessagesContext] = useState('');
+  const conversationContext = currentUser?.uid && activeConversationId ? currentUser.uid + ':' + activeConversationId : '';
   const [pendingMessages, setPendingMessages] = useState<PendingChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -196,13 +198,15 @@ const MessagesPage: React.FC = () => {
   }, [currentUser?.uid]);
 
   useEffect(() => {
-    if (!activeConversationId) {
-      setMessages([]);
-      return;
-    }
-    const unsub = listenConversationMessages(activeConversationId, setMessages);
-    return () => unsub();
-  }, [activeConversationId]);
+    setMessages([]);
+    setMessagesContext('');
+    if (!activeConversationId || !currentUser || !conversationContext) return;
+    let cancelled = false;
+    const unsub = listenConversationMessages(activeConversationId, (items) => {
+      if (!cancelled) { setMessagesContext(conversationContext); setMessages(items); }
+    });
+    return () => { cancelled = true; unsub(); };
+  }, [conversationContext]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -235,8 +239,8 @@ const MessagesPage: React.FC = () => {
     [conversations, activeConversationId]
   );
   const visibleMessages = useMemo(
-    () => messages.filter((m) => !m.expiresAt || m.expiresAt.getTime() > nowTick),
-    [messages, nowTick]
+    () => messagesContext === conversationContext ? messages.filter((m) => !m.expiresAt || m.expiresAt.getTime() > nowTick) : [],
+    [messages, nowTick, messagesContext, conversationContext]
   );
   const renderedMessages = useMemo(() => {
     const serverItems = visibleMessages.map((m) => ({
@@ -254,10 +258,10 @@ const MessagesPage: React.FC = () => {
         payload: m
       }));
     return [...serverItems, ...pendingItems].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  }, [visibleMessages, pendingMessages]);
+  }, [visibleMessages, pendingMessages, activeConversationId]);
 
   useEffect(() => {
-    if (!activeConversationId) return;
+    if (!activeConversationId || messagesContext !== conversationContext) return;
     messages.forEach((m) => {
       if (!m.expiresAt) return;
       if (m.expiresAt.getTime() > nowTick) return;
@@ -267,10 +271,10 @@ const MessagesPage: React.FC = () => {
         deletingIdsRef.current.delete(m.id);
       });
     });
-  }, [messages, nowTick, activeConversationId]);
+  }, [messages, nowTick, activeConversationId, messagesContext, conversationContext]);
 
   useEffect(() => {
-    if (!activeConversationId || !currentUser || readingRef.current) return;
+    if (!activeConversationId || !currentUser || readingRef.current || messagesContext !== conversationContext) return;
     const unread = messages.some((m) => m.senderId !== currentUser.uid && !(m.readBy || []).includes(currentUser.uid));
     if (!unread) return;
     readingRef.current = true;
@@ -281,7 +285,7 @@ const MessagesPage: React.FC = () => {
       .finally(() => {
         readingRef.current = false;
       });
-  }, [activeConversationId, currentUser, messages]);
+  }, [activeConversationId, currentUser, messages, messagesContext, conversationContext]);
 
   const handleSelectConversation = (id: string) => {
     setActiveConversationId(id);
@@ -299,7 +303,7 @@ const MessagesPage: React.FC = () => {
       setSending(true);
       const text = draft;
       setDraft('');
-      await sendMessage(activeConversationId, currentUser.uid, text);
+      try { await sendMessage(activeConversationId, currentUser.uid, text); } catch { setDraft(previous => previous || text); alert('Message non envoyé. Réessayez.'); }
     } finally {
       setSending(false);
     }

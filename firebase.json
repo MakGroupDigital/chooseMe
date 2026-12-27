@@ -5,5 +5,11 @@
   },
   "functions": {
     "source": "functions"
-  }
+  },
+  "storage": [
+    {
+      "bucket": "choose-me-l1izsi.firebasestorage.app",
+      "rules": "storage.rules"
+    }
+  ]
 }

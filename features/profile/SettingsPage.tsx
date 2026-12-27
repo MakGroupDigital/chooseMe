@@ -1,18 +1,34 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, Settings, Bell, Shield, User, Camera, Mic, HardDrive, LogOut, Moon, Globe, Smartphone, Trophy, Info, Mail, FileText, Trash2 } from 'lucide-react';
 import { permissionService, PermissionType } from '../../services/permissionService';
 import { getFirebaseAuth, getFirestoreDb, useAuth } from '../../services/firebase';
-import { deleteUser, signOut } from 'firebase/auth';
-import { collection, deleteDoc, doc, getDocs, serverTimestamp, setDoc } from 'firebase/firestore';
+import { signOut } from 'firebase/auth';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { PRIVACY_URL, SUPPORT_EMAIL, TERMS_URL } from '../../services/moderationService';
 import { AppSettings, loadAppSettings, saveAppSettings, AppTheme } from '../../services/appSettingsService';
+import { createFeedInterestState } from '../../services/feedAlgorithm';
+import { FEED_SPORT_CHOICES, loadFeedPreferences, saveFeedPreferences, resetFeedPreferences, type FeedPreferences } from '../../services/feedPreferences';
 
 const SettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const [savingPermission, setSavingPermission] = useState<PermissionType | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+  const recommendationUid = currentUser?.uid || '';
+  const [feedPrefs, setFeedPrefs] = useState<FeedPreferences>(() => loadFeedPreferences(recommendationUid));
+  useEffect(() => { setFeedPrefs(loadFeedPreferences(recommendationUid)); }, [recommendationUid]);
+  const saveRecommendations = (next: FeedPreferences) => {
+    if (!recommendationUid || getFirebaseAuth().currentUser?.uid !== recommendationUid) return;
+    setFeedPrefs(next);
+    if (!saveFeedPreferences(recommendationUid, next)) alert("Impossible d'enregistrer les préférences sur cet appareil.");
+  };
+  const selectSport = (sport: string) => {
+    const selected = feedPrefs.interests.includes(sport);
+    if (!selected && feedPrefs.interests.length >= 8) return;
+    saveRecommendations({ ...feedPrefs, interests: selected ? feedPrefs.interests.filter(x => x !== sport) : [...feedPrefs.interests, sport] });
+  };
+
 
   const permissionStates = useMemo(() => permissionService.getAllPermissions(), [savingPermission]);
 
@@ -95,45 +111,25 @@ const SettingsPage: React.FC = () => {
       return;
     }
 
-    const confirmed = window.confirm(
-      'Supprimer définitivement votre compte ?\n\nVotre profil, vos vidéos, vos pronostics et vos points seront supprimés. Cette action est irréversible.'
-    );
-    if (!confirmed) return;
-
+    // Ne jamais supprimer les médias avant une authentification récente ; aucun
+    // nettoyage serveur des données n'est actuellement déployé. Demande idempotente,
+    // traçable par l'administration, sans annoncer une suppression accomplie.
+    if (!window.confirm('Demander la suppression de votre compte et de ses données ? Votre demande sera traitée par le support.')) return;
     setDeleting(true);
-    const db = getFirestoreDb();
-    const uid = user.uid;
-
     try {
-      // Trace la demande pour le nettoyage côté serveur (données restantes, médias Cloudinary).
-      await setDoc(doc(db, 'users', uid), { deletionRequested: true, deletionRequestedAt: serverTimestamp() }, { merge: true }).catch(() => undefined);
-
-      // Suppression des publications de l'utilisateur.
-      try {
-        const publications = await getDocs(collection(db, 'users', uid, 'publication'));
-        await Promise.all(publications.docs.map((item) => deleteDoc(item.ref)));
-      } catch (e) {
-        console.error('Suppression publications:', e);
-      }
-
-      // Suppression du compte d'authentification (doit être fait avant la fiche profil pour gérer la reconnexion).
-      await deleteUser(user);
-
-      await deleteDoc(doc(db, 'users', uid)).catch(() => undefined);
-      await deleteDoc(doc(db, 'user', uid)).catch(() => undefined);
-
-      localStorage.clear();
-      alert('Votre compte a été supprimé.');
-      navigate('/login');
-    } catch (e: any) {
-      console.error('Erreur suppression compte:', e);
-      if (e?.code === 'auth/requires-recent-login') {
-        alert('Pour des raisons de sécurité, reconnectez-vous puis relancez la suppression de votre compte.');
-        await signOut(auth).catch(() => undefined);
-        navigate('/login');
-      } else {
-        alert(`La suppression n'a pas pu aboutir. Réessayez ou écrivez à ${SUPPORT_EMAIL}.`);
-      }
+      await setDoc(doc(getFirestoreDb(), 'supportTickets', 'account-deletion-' + user.uid), {
+        userId: user.uid,
+        title: 'Demande de suppression de compte',
+        subject: 'Demande de suppression de compte',
+        message: 'Suppression du compte et des données associées demandée par le titulaire.',
+        priority: 'normal',
+        source: 'account-deletion',
+        status: 'ouvert',
+        createdAt: serverTimestamp()
+      });
+      alert('Votre demande a été enregistrée. La suppression n’est pas encore effectuée.');
+    } catch {
+      alert('Impossible d’enregistrer la demande. Contactez ' + SUPPORT_EMAIL + ' depuis l’adresse de votre compte.');
     } finally {
       setDeleting(false);
     }
@@ -165,7 +161,7 @@ const SettingsPage: React.FC = () => {
       <div className="px-6 space-y-5">
         <Section title="Compte">
           <ActionRow icon={<User size={18} />} label="Modifier le profil" onClick={() => navigate('/profile/edit')} />
-          <ActionRow icon={<Shield size={18} />} label="Sécurité du compte" subtitle="Email, accès, session" />
+          <ActionRow icon={<Shield size={18} />} label="Sécurité du compte" subtitle="Email, accès, session — assistance" onClick={() => { window.location.href = `mailto:${SUPPORT_EMAIL}?subject=Sécurité%20du%20compte`; }} />
           <button
             onClick={handleDeleteAccount}
             disabled={deleting}
@@ -174,7 +170,7 @@ const SettingsPage: React.FC = () => {
             <span className="text-red-400 mt-0.5"><Trash2 size={18} /></span>
             <span className="flex-1">
               <span className="block text-red-400 text-sm font-medium">{deleting ? 'Suppression en cours...' : 'Supprimer mon compte'}</span>
-              <span className="block text-white/40 text-xs">Supprime définitivement votre compte et vos données</span>
+              <span className="block text-white/40 text-xs">Demander la suppression de votre compte et de vos données</span>
             </span>
           </button>
         </Section>
@@ -186,8 +182,7 @@ const SettingsPage: React.FC = () => {
         </Section>
 
         <Section title="Confidentialité">
-          <ToggleRow icon={<Shield size={18} />} label="Profil public" value={settings.profilePublic} onToggle={() => toggleSetting('profilePublic')} />
-          <ToggleRow icon={<Smartphone size={18} />} label="Afficher le statut en ligne" value={settings.showOnlineStatus} onToggle={() => toggleSetting('showOnlineStatus')} />
+          <p className="text-white/65 text-sm">Les profils sportifs publiés restent visibles. Les coordonnées sont destinées au propriétaire et à l'administration. Contactez le support pour une demande de confidentialité.</p>
         </Section>
 
         <Section title="Permissions">
@@ -199,6 +194,25 @@ const SettingsPage: React.FC = () => {
             Réinitialiser les permissions
           </button>
         </Section>
+
+        {recommendationUid && feedPrefs.ownerId === recommendationUid && (
+          <Section title="Préférences du feed">
+            <ToggleRow icon={<Trophy size={18} />} label="Recommandations personnalisées" value={feedPrefs.enabled}
+              onToggle={() => saveRecommendations({ ...feedPrefs, enabled: !feedPrefs.enabled, state: createFeedInterestState(recommendationUid) })} />
+            <div className="p-3 rounded-2xl bg-[#111111] border border-white/5">
+              <p className="text-sm font-semibold text-white mb-1">Sports qui vous intéressent</p>
+              <p className="text-xs text-white/60 mb-3 leading-relaxed">Choisissez jusqu'à 8 sports. Le feed tient aussi compte de vos abonnements et interactions. Ces préférences restent sur cet appareil.</p>
+              <div className="flex flex-wrap gap-2">
+                {FEED_SPORT_CHOICES.map(sport => <button type="button" key={sport.key} disabled={!feedPrefs.enabled}
+                  aria-pressed={feedPrefs.interests.includes(sport.key)} onClick={() => selectSport(sport.key)}
+                  className={`rounded-full px-3 py-2 text-xs font-semibold border transition-colors disabled:opacity-40 ${feedPrefs.interests.includes(sport.key) ? 'text-[#19DB8A] bg-[#19DB8A]/10 border-[#19DB8A]' : 'text-white/70 border-white/15'}`}>{sport.label}</button>)}
+              </div>
+              <button type="button" className="text-[#19DB8A] text-xs font-semibold mt-4" onClick={() => {
+                if (getFirebaseAuth().currentUser?.uid === recommendationUid) setFeedPrefs(resetFeedPreferences(recommendationUid));
+              }}>Réinitialiser mes recommandations</button>
+            </div>
+          </Section>
+        )}
 
         <Section title="Application">
           <ToggleRow icon={<Smartphone size={18} />} label="Lecture auto des vidéos" value={settings.autoplayVideos} onToggle={() => toggleSetting('autoplayVideos')} />

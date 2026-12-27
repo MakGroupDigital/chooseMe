@@ -201,7 +201,7 @@ const WalletPage: React.FC = () => {
 
   const currentPoints = wallet?.points || 0;
   const currentUSD = pointsToUSD(currentPoints);
-  const canWithdraw = currentPoints >= 1000;
+  const canWithdraw = false;
 
   return (
     <div className="min-h-screen bg-[#0A0A0A] pb-20">
@@ -283,14 +283,14 @@ const WalletPage: React.FC = () => {
             onClick={() => navigate('/live-match')}
             className="py-4 bg-[#1A1A1A] hover:bg-[#208050]/20 border border-[#19DB8A]/30 text-white rounded-2xl font-bold flex items-center justify-center gap-2 transition-all"
           >
-            <Trophy size={20} /> Pronostiquer
+            <Trophy size={20} /> Voir les matchs
           </button>
         </div>
 
         {!canWithdraw && (
           <div className="mb-8 bg-orange-500/10 border border-orange-500/30 rounded-2xl p-4">
             <p className="text-orange-400 text-sm text-center">
-              ⚠️ Minimum 1000 points requis pour retirer ({1000 - currentPoints} points restants)
+              Retraits temporairement indisponibles pendant la vérification du portefeuille.
             </p>
           </div>
         )}
@@ -316,7 +316,7 @@ const WalletPage: React.FC = () => {
                     {withdrawal.requestedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>
                   <p className="text-white/60 text-xs mt-1">
-                    📱 {withdrawal.operator} - {withdrawal.accountDetails}
+                    📱 {withdrawal.operator} - numéro masqué
                   </p>
                 </div>
               ))}

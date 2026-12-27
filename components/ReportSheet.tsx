@@ -38,11 +38,11 @@ const ReportSheet: React.FC<ReportSheetProps> = ({
 
   const handleReport = async () => {
     setBusy(true);
-    const result = await submitReport({ reporterId, targetUserId, contentId, contentPath, contentUrl, reason });
-    setBusy(false);
-    setMessage(result === 'saved'
-      ? 'Merci. Votre signalement a été envoyé à notre équipe de modération.'
-      : 'Votre application e-mail va s\'ouvrir pour envoyer le signalement.');
+    try {
+      const result = await submitReport({ reporterId, targetUserId, contentId, contentPath, contentUrl, reason });
+      setMessage(result === "saved" ? "Merci. Votre signalement a été enregistré." : "Votre application e-mail va s’ouvrir pour envoyer le signalement.");
+    } catch {setMessage("Impossible de signaler : reconnectez-vous.");} finally {setBusy(false);}
+
   };
 
   const handleBlock = async () => {
@@ -50,9 +50,11 @@ const ReportSheet: React.FC<ReportSheetProps> = ({
     const confirmed = window.confirm(`Bloquer ${targetUserName || 'cet utilisateur'} ? Ses publications ne s'afficheront plus dans votre fil.`);
     if (!confirmed) return;
     setBusy(true);
-    await blockUser(reporterId, targetUserId);
-    setBusy(false);
-    setMessage(`${targetUserName || 'Cet utilisateur'} a été bloqué.`);
+    try {
+      const result = await blockUser(reporterId, targetUserId);
+      setMessage(result === "synced" ? `${targetUserName || "Cet utilisateur"} a été bloqué.` : "Bloqué sur cet appareil. Synchronisation serveur indisponible.");
+    } catch {setMessage("Impossible de bloquer cet utilisateur.");} finally {setBusy(false);}
+
   };
 
   return (

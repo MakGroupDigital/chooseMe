@@ -7,6 +7,7 @@ import { fetchTalentExplorerItems, type TalentExplorerItem } from '../../service
 import { SPORTS_POSITIONS } from '../../utils/sportsData';
 import { getFirebaseAuth } from '../../services/firebase';
 import { followAthlete, getFollowing, isFollowing, unfollowAthlete } from '../../services/followService';
+import { getBlockedUsers, syncBlockedUsers, BLOCKED_EVENT } from '../../services/moderationService';
 
 const ALL_SPORT_FILTERS: string[] = [
   ...Object.keys(SPORTS_POSITIONS),
@@ -47,34 +48,47 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   const [followingMedia, setFollowingMedia] = useState<Set<string>>(new Set());
   const [actionLoading, setActionLoading] = useState<Set<string>>(new Set());
   const [currentUserId, setCurrentUserId] = useState('');
+  const [blockedUsers, setBlockedUsers] = useState(() => getBlockedUsers());
   const [talents, setTalents] = useState<TalentExplorerItem[]>([]);
   const [loadingTalents, setLoadingTalents] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const isScout = userType === UserType.RECRUITER || userType === UserType.CLUB;
   const isPress = userType === UserType.PRESS;
   const navigate = useNavigate();
 
   useEffect(() => {
-    setCurrentUserId(getFirebaseAuth().currentUser?.uid || '');
+    const uid = getFirebaseAuth().currentUser?.uid || '';
+    setCurrentUserId(uid);
+    const refresh = () => setBlockedUsers(getBlockedUsers());
+    window.addEventListener(BLOCKED_EVENT, refresh);
+    refresh();
+    if (uid) void syncBlockedUsers(uid).then(refresh);
+    return () => window.removeEventListener(BLOCKED_EVENT, refresh);
   }, []);
 
   useEffect(() => {
-    const load = async () => {
-      if (!isScout) {
-        setLoadingReportages(true);
-        const items = await fetchReportages();
-        setReportages(items);
-        setLoadingReportages(false);
-        return;
+    let cancelled = false;
+    setLoadError(false);
+    setLoadingTalents(isScout);
+    setLoadingReportages(!isScout);
+    void (async () => {
+      try {
+        if (isScout) {
+          const items = await fetchTalentExplorerItems();
+          if (!cancelled) setTalents(items);
+        } else {
+          const items = await fetchReportages(true);
+          if (!cancelled) setReportages(items);
+        }
+      } catch {
+        if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) { setLoadingTalents(false); setLoadingReportages(false); }
       }
-
-      setLoadingTalents(true);
-      const items = await fetchTalentExplorerItems();
-      setTalents(items);
-      setLoadingTalents(false);
-    };
-
-    void load();
-  }, [isScout]);
+    })();
+    return () => { cancelled = true; };
+  }, [isScout, retryKey]);
 
   useEffect(() => {
     if (isScout || !currentUserId) return;
@@ -95,11 +109,12 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
 
   const normalizedSearch = searchQuery.trim().toLowerCase();
   const extraSportsFromData = Array.from(
-    new Set(talents.map((talent) => String(talent.sport || '').trim()).filter(Boolean))
+    new Set<string>(talents.map((talent) => String(talent.sport || '').trim()).filter(Boolean))
   ).filter((sport) => !ALL_SPORT_FILTERS.some((baseSport) => normalizeSport(baseSport) === normalizeSport(sport)));
   const availableSports = [...ALL_SPORT_FILTERS, ...extraSportsFromData];
 
   const filteredTalents = talents.filter((talent) => {
+    if (blockedUsers.has(talent.id)) return false;
     if (
       selectedSport !== 'Tous' &&
       normalizeSport(talent.sport || '') !== normalizeSport(selectedSport)
@@ -163,6 +178,7 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   };
 
   const filteredReportages = reportages.filter((reportage) => {
+    if (blockedUsers.has(reportage.reporterId)) return false;
     if (
       selectedArticleCategory !== 'Tout' &&
       normalizeSport(inferArticleCategory(reportage)) !== normalizeSport(selectedArticleCategory)
@@ -371,7 +387,8 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
             <div className="py-8 text-center text-white/40 text-sm">Chargement des talents...</div>
           )}
 
-          {!loadingTalents && filteredTalents.length === 0 && (
+          {loadError && <button className="text-sm text-[#19DB8A]" onClick={() => setRetryKey(k => k + 1)}>Chargement impossible • Réessayer</button>}
+          {!loadingTalents && !loadError && filteredTalents.length === 0 && (
             <div className="py-8 text-center text-white/40 text-sm">
               Aucun talent trouvé pour cette recherche.
             </div>
@@ -453,7 +470,8 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
               </h2>
               {loadingReportages && <span className="text-white/40 text-[10px]">Chargement...</span>}
             </div>
-            {!loadingReportages && filteredReportages.length === 0 && (
+            {loadError && <button className="text-sm text-[#19DB8A]" onClick={() => setRetryKey(k => k + 1)}>Chargement impossible • Réessayer</button>}
+            {!loadingReportages && !loadError && filteredReportages.length === 0 && (
               <p className="text-white/30 text-xs">Aucun reportage trouvé pour ce filtre.</p>
             )}
             <div className="space-y-4">

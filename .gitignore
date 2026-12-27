@@ -46,3 +46,6 @@ ui-debug.log
 *.temp
 .cache/
 scripts/migration-reports/
+
+# Configuration Android officielle à récupérer depuis Firebase localement
+/android/app/google-services.json

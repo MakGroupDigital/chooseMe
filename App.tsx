@@ -1,51 +1,53 @@
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import SplashPage from './features/onboarding/SplashPage';
-import ModernOnboardingPage from './features/onboarding/ModernOnboardingPage';
-import OnboardingChooseTypePage from './features/onboarding/OnboardingChooseTypePage';
-import OnboardingCreateAccountPage from './features/onboarding/OnboardingCreateAccountPage';
 import LoginPage from './features/auth/LoginPage';
 import DashboardRouter from './features/home/DashboardRouter';
-import AthleteDashboard from './features/home/dashboards/AthleteDashboard';
-import RecruiterDashboard from './features/home/dashboards/RecruiterDashboard';
-import ClubDashboard from './features/home/dashboards/ClubDashboard';
-import PressDashboard from './features/home/dashboards/PressDashboard';
-import LiveMatchesPage from './features/live_match/LiveMatchesPage';
-import MatchDetailPage from './features/live_match/MatchDetailPage';
-import MyPredictionsPage from './features/live_match/MyPredictionsPage';
-import WalletPage from './features/wallet/WalletPage';
-import MessagesPage from './features/messages/MessagesPage';
-import NotificationsPage from './features/notifications/NotificationsPage';
-import ProfileViewPage from './features/profile/ProfileViewPage';
-import ProfileEditPage from './features/profile/ProfileEditPage';
-import AthletePublicProfilePage from './features/profile/AthletePublicProfilePage';
-import SettingsPage from './features/profile/SettingsPage';
-import BecomeAthletePage from './features/profile/BecomeAthletePage';
-import ExplorerPage from './features/explorer/ExplorerPage';
-import ReportageDetailPage from './features/explorer/ReportageDetailPage';
-import CreateContentPage from './features/content/CreateContentPage';
-import VideoDescriptionPage from './features/content/VideoDescriptionPage';
-import PerformanceRecordingPage from './features/content/PerformanceRecordingPage';
-import SharedVideoPage from './features/content/SharedVideoPage';
-import AdminDashboardPage from './features/admin/AdminDashboardPage';
 import BottomNav from './components/BottomNav';
 import PermissionModal from './components/PermissionModal';
 import PwaInstallBanner from './components/PwaInstallBanner';
 import { UserType, UserProfile } from './types';
 import { getFirebaseAuth, getFirestoreDb } from './services/firebase';
 import { onAuthStateChanged, type Unsubscribe, type User as FirebaseUser } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { savePrivateContact, withoutPrivateContact } from './services/privateContactService';
 import { usePermissions } from './hooks/usePermissions';
 import { applyLanguage, applyTheme, loadAppSettings, SETTINGS_EVENT } from './services/appSettingsService';
 import { ensureBrowserNotificationPermission, listenUserNotifications, notifyBrowser } from './services/notificationService';
 import { hasExplicitUserType, resolveUserTypeFromData, resolveUserTypeValue } from './utils/userType';
 
+const ModernOnboardingPage = lazy(() => import('./features/onboarding/ModernOnboardingPage'));
+const OnboardingChooseTypePage = lazy(() => import('./features/onboarding/OnboardingChooseTypePage'));
+const OnboardingCreateAccountPage = lazy(() => import('./features/onboarding/OnboardingCreateAccountPage'));
+const AthleteDashboard = lazy(() => import('./features/home/dashboards/AthleteDashboard'));
+const RecruiterDashboard = lazy(() => import('./features/home/dashboards/RecruiterDashboard'));
+const ClubDashboard = lazy(() => import('./features/home/dashboards/ClubDashboard'));
+const PressDashboard = lazy(() => import('./features/home/dashboards/PressDashboard'));
+const LiveMatchesPage = lazy(() => import('./features/live_match/LiveMatchesPage'));
+const MatchDetailPage = lazy(() => import('./features/live_match/MatchDetailPage'));
+const MyPredictionsPage = lazy(() => import('./features/live_match/MyPredictionsPage'));
+const WalletPage = lazy(() => import('./features/wallet/WalletPage'));
+const MessagesPage = lazy(() => import('./features/messages/MessagesPage'));
+const NotificationsPage = lazy(() => import('./features/notifications/NotificationsPage'));
+const ProfileViewPage = lazy(() => import('./features/profile/ProfileViewPage'));
+const ProfileEditPage = lazy(() => import('./features/profile/ProfileEditPage'));
+const AthletePublicProfilePage = lazy(() => import('./features/profile/AthletePublicProfilePage'));
+const SettingsPage = lazy(() => import('./features/profile/SettingsPage'));
+const BecomeAthletePage = lazy(() => import('./features/profile/BecomeAthletePage'));
+const ExplorerPage = lazy(() => import('./features/explorer/ExplorerPage'));
+const ReportageDetailPage = lazy(() => import('./features/explorer/ReportageDetailPage'));
+const CreateContentPage = lazy(() => import('./features/content/CreateContentPage'));
+const VideoDescriptionPage = lazy(() => import('./features/content/VideoDescriptionPage'));
+const PerformanceRecordingPage = lazy(() => import('./features/content/PerformanceRecordingPage'));
+const SharedVideoPage = lazy(() => import('./features/content/SharedVideoPage'));
+const AdminDashboardPage = lazy(() => import('./features/admin/AdminDashboardPage'));
+
 const DeviceMockup: React.FC<{ children: React.ReactNode, showNav: boolean, userType?: UserType }> = ({ children, showNav, userType }) => {
+  const isHome = useLocation().pathname === '/home';
   return (
-    <div className="relative h-[100dvh] bg-[#050505] flex flex-col font-sans overflow-hidden">
-      <div className={`flex-1 min-h-0 overflow-y-auto relative custom-scrollbar bg-[#050505] ${showNav ? 'pb-32' : ''}`}>
+    <div className={`relative h-[100dvh] bg-[#050505] flex flex-col font-sans overflow-hidden ${isHome ? 'choose-home-shell' : ''}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto relative custom-scrollbar bg-[#050505] ${showNav && !isHome ? 'pb-32' : ''} ${isHome ? 'choose-home-viewport' : ''}`}>
         {children}
       </div>
       {showNav && <BottomNav userType={userType || UserType.ATHLETE} />}
@@ -55,6 +57,19 @@ const DeviceMockup: React.FC<{ children: React.ReactNode, showNav: boolean, user
 
 const isAdminProfile = (profile: UserProfile | null): boolean =>
   profile?.type === UserType.ADMIN || profile?.role === 'admin' || profile?.isAdmin === true;
+
+// Stable component identities: a profile or notification snapshot must not remount the feed.
+const RequireAuth: React.FC<{ user: UserProfile | null; children: React.ReactNode; allowIncompleteProfile?: boolean }> = ({ user, children, allowIncompleteProfile = false }) => {
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.needsProfileType && !allowIncompleteProfile) return <Navigate to="/onboarding/type" replace />;
+  return <>{children}</>;
+};
+
+const RequireAdmin: React.FC<{ user: UserProfile | null; children: React.ReactNode }> = ({ user, children }) => {
+  if (!user) return <Navigate to="/login" replace />;
+  if (!isAdminProfile(user)) return <Navigate to="/home" replace />;
+  return <>{children}</>;
+};
 
 const ONBOARDING_TYPE_KEY = 'chooseMe.selectedUserType';
 
@@ -105,16 +120,23 @@ const App: React.FC = () => {
     const db = getFirestoreDb();
 
     let profileUnsub: Unsubscribe | null = null;
+    let generation = 0;
 
     const handleFirebaseUser = (fbUser: FirebaseUser | null) => {
       profileUnsub?.();
       profileUnsub = null;
+      const session = ++generation;
+      let snapshotRevision = 0;
+      const isCurrent = () => generation === session && auth.currentUser?.uid === fbUser?.uid;
+      setUser(null);
+      setFeedClearView(false);
 
       if (!fbUser) {
         setUser(null);
         setLoading(false);
         return;
       }
+      setLoading(true);
       try {
         // Utiliser onSnapshot pour écouter les changements en temps réel
         const usersDocRef = doc(db, 'users', fbUser.uid);
@@ -129,13 +151,14 @@ const App: React.FC = () => {
           return !legacyTemporaryVisitor;
         };
 
+        const canonicalAdmin = (data: any) => data?.isAdmin === true || data?.role === 'admin' || data?.type === 'admin';
         const mapProfile = (data: any | undefined): UserProfile => ({
           uid: fbUser.uid,
           email: fbUser.email || data?.email || '',
           displayName: data?.displayName || data?.display_name || fbUser.displayName || fbUser.email || '',
-          type: resolveUserTypeFromData(data),
-          role: data?.role || (resolveUserTypeFromData(data) === UserType.ADMIN ? 'admin' : undefined),
-          isAdmin: resolveUserTypeFromData(data) === UserType.ADMIN || data?.isAdmin === true || data?.admin === true,
+          type: canonicalAdmin(data) ? UserType.ADMIN : (resolveUserTypeFromData(data) === UserType.ADMIN ? UserType.VISITOR : resolveUserTypeFromData(data)),
+          role: canonicalAdmin(data) ? 'admin' : undefined,
+          isAdmin: canonicalAdmin(data),
           needsProfileType: !hasChosenType(data),
           country: data?.country || data?.pays || '',
           city: data?.city || data?.ville || '',
@@ -151,96 +174,81 @@ const App: React.FC = () => {
           }
         });
 
+        const fallbackProfile = () => mapProfile({
+          email: fbUser.email || '',
+          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur',
+          avatarUrl: fbUser.photoURL || '',
+          needsProfileType: true
+        });
+
         profileUnsub = onSnapshot(
           usersDocRef,
+          { includeMetadataChanges: true },
           async (snap) => {
+            const revision = ++snapshotRevision;
+            const isLatest = () => isCurrent() && revision === snapshotRevision;
             try {
               let data = snap.data() as any | undefined;
+              if (!data && snap.metadata.fromCache) return; // Absence locale n’est pas preuve d’absence serveur.
               if (!data) {
                 const legacySnap = await getDoc(userDocRef);
-                data = legacySnap.data() as any | undefined;
-
-                if (data) {
-                  void savePrivateContact(fbUser.uid, {
-                    email: data.email || data.mail || fbUser.email || '',
-                    phoneNumber: data.phoneNumber || data.phone_number || data.phone || ''
-                  });
-                  void setDoc(usersDocRef, {
-                    ...withoutPrivateContact(data),
-                    migratedFrom: 'user',
-                    updatedAt: serverTimestamp()
-                  }, { merge: true }).catch((error) => {
-                    console.warn('Migration douce user -> users impossible:', error);
-                  });
-                }
-              }
-
-              if (!data) {
-                const displayName = fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur';
+                if (!isLatest()) return;
+                const legacy = legacySnap.data() as any | undefined;
+                const displayName = legacy?.displayName || legacy?.display_name || fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur';
+                const normalType = resolveUserTypeFromData(legacy);
+                // Un document historique ne peut pas conférer des privilèges au nouveau profil.
+                const safeType = normalType === UserType.ADMIN ? UserType.VISITOR : normalType;
                 data = {
-                  email: fbUser.email || '',
                   displayName,
-                  avatarUrl: fbUser.photoURL || '',
-                  photoUrl: fbUser.photoURL || '',
+                  avatarUrl: legacy?.avatarUrl || legacy?.photoUrl || legacy?.photo_url || fbUser.photoURL || '',
                   authProvider: fbUser.providerData[0]?.providerId || 'firebase',
-                  needsProfileType: true,
-                  statut: 'no',
-                  etat: 'nv'
+                  needsProfileType: !legacy || normalType === UserType.ADMIN || !hasChosenType(legacy),
+                  ...(legacy ? {
+                    type: safeType,
+                    country: legacy.country || legacy.pays || '',
+                    city: legacy.city || legacy.ville || '',
+                    sport: legacy.sport || legacy.sporttype || legacy.sport_type || '',
+                    position: legacy.position || legacy.poste || '',
+                    migratedFrom: 'user'
+                  } : { statut: 'no', etat: 'nv' })
                 };
-
-                try {
-                  void savePrivateContact(fbUser.uid, { email: fbUser.email || '' });
-                  await setDoc(usersDocRef, {
-                    ...withoutPrivateContact(data),
-                    createdAt: serverTimestamp(),
-                    updatedAt: serverTimestamp()
-                  }, { merge: true });
-                } catch (profileWriteError) {
-                  console.warn('Création du profil utilisateur différée:', profileWriteError);
+                if (isLatest()) {
+                  try {
+                    await runTransaction(db, async (transaction) => {
+                      const existing = await transaction.get(usersDocRef);
+                      if (!isLatest() || existing.exists()) return;
+                      transaction.set(usersDocRef, { ...withoutPrivateContact(data), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+                    });
+                    if (isCurrent()) void savePrivateContact(fbUser.uid, { email: fbUser.email || legacy?.email || legacy?.mail || '', phoneNumber: legacy?.phoneNumber || legacy?.phone_number || legacy?.phone || '' });
+                  } catch {
+                    // Le profil peut être indisponible temporairement; ne jamais revendiquer une écriture réussie.
+                    console.warn('Initialisation du profil différée.');
+                  }
                 }
               }
 
-              console.log('🔍 Données Firebase brutes:', data);
-
-              const profile: UserProfile = mapProfile(data);
-
-              console.log('✅ Profil mappé:', profile);
-              console.log('📸 Avatar URL:', profile.avatarUrl);
-              console.log('🏃 Sport:', profile.sport);
-              console.log('📍 Position:', profile.position);
-              console.log('🌍 Pays:', profile.country);
-
-              setUser(profile);
+              if (!isLatest()) return;
+              setUser(mapProfile(data));
               setLoading(false);
-            } catch (profileError) {
-              console.error('❌ Erreur chargement profil utilisateur:', profileError);
-              setUser(mapProfile({
-                email: fbUser.email || '',
-                displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur',
-                avatarUrl: fbUser.photoURL || '',
-                photoUrl: fbUser.photoURL || '',
-                needsProfileType: true
-              }));
+            } catch {
+              if (!isLatest()) return;
+              setUser(fallbackProfile());
               setLoading(false);
             }
           },
-          (snapshotError) => {
-            console.error('❌ Erreur écoute profil utilisateur:', snapshotError);
-            setUser(mapProfile({
-              email: fbUser.email || '',
-              displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur',
-              avatarUrl: fbUser.photoURL || '',
-              photoUrl: fbUser.photoURL || '',
-              needsProfileType: true
-            }));
+          () => {
+            if (!isCurrent()) return;
+            ++snapshotRevision;
+            setUser(fallbackProfile());
             setLoading(false);
           }
         );
 
       } catch (e) {
-        console.error('❌ Erreur chargement profil utilisateur:', e);
-        setUser(null);
-        setLoading(false);
+        if (isCurrent()) {
+          setUser(null);
+          setLoading(false);
+        }
       }
     };
 
@@ -249,6 +257,7 @@ const App: React.FC = () => {
     return () => {
       window.removeEventListener(SETTINGS_EVENT, handleSettingsChanged as EventListener);
       window.removeEventListener('storage', handleStorage);
+      generation += 1;
       authUnsub();
       profileUnsub?.();
     };
@@ -257,9 +266,12 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!user?.uid) return;
     seenNotificationIdsRef.current = new Set();
+    let active = true;
+    const owner = user.uid;
 
     void ensureBrowserNotificationPermission();
     const unsub = listenUserNotifications(user.uid, (items) => {
+      if (!active || getFirebaseAuth().currentUser?.uid !== owner) return;
       items.forEach((item) => {
         if (seenNotificationIdsRef.current.has(item.id)) return;
         seenNotificationIdsRef.current.add(item.id);
@@ -269,7 +281,7 @@ const App: React.FC = () => {
       });
     });
 
-    return () => unsub();
+    return () => { active = false; unsub(); };
   }, [user?.uid]);
 
   useEffect(() => {
@@ -317,17 +329,6 @@ const App: React.FC = () => {
     !feedClearView;
   const navigationUserType = user && isAdminProfile(user) ? UserType.ADMIN : user?.type;
 
-  const RequireAuth: React.FC<{ children: React.ReactNode; allowIncompleteProfile?: boolean }> = ({ children, allowIncompleteProfile = false }) => {
-    if (!user) return <Navigate to="/login" replace />;
-    if (user.needsProfileType && !allowIncompleteProfile) return <Navigate to="/onboarding/type" replace />;
-    return <>{children}</>;
-  };
-
-  const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    if (!user) return <Navigate to="/login" replace />;
-    if (!isAdminProfile(user)) return <Navigate to="/home" replace />;
-    return <>{children}</>;
-  };
 
   return (
     <DeviceMockup showNav={showNav} userType={navigationUserType}>
@@ -341,6 +342,7 @@ const App: React.FC = () => {
           onDeny={handleDeny}
         />
       )}
+      <Suspense fallback={<div className="flex h-full min-h-[240px] items-center justify-center text-sm text-white/70" role="status">Chargement…</div>}>
       <Routes>
         <Route path="/" element={user ? <Navigate to="/home" replace /> : <Navigate to="/onboarding" replace />} />
         <Route path="/onboarding" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : '/home'} replace /> : <ModernOnboardingPage />} />
@@ -348,33 +350,34 @@ const App: React.FC = () => {
         <Route path="/onboarding/type" element={user && !user.needsProfileType ? <Navigate to="/home" replace /> : <OnboardingChooseTypePage onSelect={handleSelectType} />} />
         <Route path="/login" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : '/home'} replace /> : <LoginPage onLogin={handleLogin} />} />
         
-        <Route path="/home" element={<RequireAuth><DashboardRouter userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
-        <Route path="/dashboard/athlete" element={<RequireAuth><AthleteDashboard /></RequireAuth>} />
-        <Route path="/dashboard/recruiter" element={<RequireAuth><RecruiterDashboard /></RequireAuth>} />
-        <Route path="/dashboard/club" element={<RequireAuth><ClubDashboard /></RequireAuth>} />
-        <Route path="/dashboard/press" element={<RequireAuth>{user ? <PressDashboard user={user} /> : null}</RequireAuth>} />
-        <Route path="/explorer" element={<RequireAuth><ExplorerPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
+        <Route path="/home" element={<RequireAuth user={user}><DashboardRouter userType={user?.type || UserType.VISITOR} profileSport={user?.sport} /></RequireAuth>} />
+        <Route path="/dashboard/athlete" element={<RequireAuth user={user}><AthleteDashboard /></RequireAuth>} />
+        <Route path="/dashboard/recruiter" element={<RequireAuth user={user}><RecruiterDashboard /></RequireAuth>} />
+        <Route path="/dashboard/club" element={<RequireAuth user={user}><ClubDashboard /></RequireAuth>} />
+        <Route path="/dashboard/press" element={<RequireAuth user={user}>{user ? <PressDashboard user={user} /> : null}</RequireAuth>} />
+        <Route path="/explorer" element={<RequireAuth user={user}><ExplorerPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
         <Route path="/explorer/reportage/:id" element={<ReportageDetailPage />} />
-        <Route path="/create-content" element={<RequireAuth>{!isAdminProfile(user) && user?.type === UserType.PRESS ? <Navigate to="/dashboard/press" replace /> : <CreateContentPage userType={navigationUserType || UserType.VISITOR} />}</RequireAuth>} />
-        <Route path="/video-description" element={<RequireAuth><VideoDescriptionPage /></RequireAuth>} />
-        <Route path="/record-performance" element={<RequireAuth><PerformanceRecordingPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
+        <Route path="/create-content" element={<RequireAuth user={user}>{!isAdminProfile(user) && user?.type === UserType.PRESS ? <Navigate to="/dashboard/press" replace /> : <CreateContentPage userType={navigationUserType || UserType.VISITOR} />}</RequireAuth>} />
+        <Route path="/video-description" element={<RequireAuth user={user}><VideoDescriptionPage /></RequireAuth>} />
+        <Route path="/record-performance" element={<RequireAuth user={user}><PerformanceRecordingPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
         <Route path="/live-match" element={<LiveMatchesPage />} />
         <Route path="/live-match/:id" element={<MatchDetailPage />} />
-        <Route path="/my-predictions" element={<RequireAuth><MyPredictionsPage /></RequireAuth>} />
-        <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-        <Route path="/messages/:conversationId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-        <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
-        <Route path="/wallet" element={<RequireAuth><WalletPage /></RequireAuth>} />
-        <Route path="/profile" element={<RequireAuth>{user ? <ProfileViewPage user={user} /> : null}</RequireAuth>} />
-        <Route path="/profile/edit" element={<RequireAuth>{user ? <ProfileEditPage user={user} /> : null}</RequireAuth>} />
-        <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
-        <Route path="/settings/become-athlete" element={<RequireAuth><BecomeAthletePage /></RequireAuth>} />
+        <Route path="/my-predictions" element={<RequireAuth user={user}><MyPredictionsPage /></RequireAuth>} />
+        <Route path="/messages" element={<RequireAuth user={user}><MessagesPage /></RequireAuth>} />
+        <Route path="/messages/:conversationId" element={<RequireAuth user={user}><MessagesPage /></RequireAuth>} />
+        <Route path="/notifications" element={<RequireAuth user={user}><NotificationsPage /></RequireAuth>} />
+        <Route path="/wallet" element={<RequireAuth user={user}><WalletPage /></RequireAuth>} />
+        <Route path="/profile" element={<RequireAuth user={user}>{user ? <ProfileViewPage user={user} /> : null}</RequireAuth>} />
+        <Route path="/profile/edit" element={<RequireAuth user={user}>{user ? <ProfileEditPage user={user} /> : null}</RequireAuth>} />
+        <Route path="/settings" element={<RequireAuth user={user}><SettingsPage /></RequireAuth>} />
+        <Route path="/settings/become-athlete" element={<RequireAuth user={user}><BecomeAthletePage /></RequireAuth>} />
         <Route path="/athlete/:athleteId" element={<AthletePublicProfilePage viewerType={user?.type} />} />
         <Route path="/video/:videoId" element={<SharedVideoPage />} />
-        <Route path="/admin" element={<RequireAdmin><AdminDashboardPage /></RequireAdmin>} />
+        <Route path="/admin" element={<RequireAdmin user={user}><AdminDashboardPage /></RequireAdmin>} />
         
         <Route path="*" element={<Navigate to={user ? '/home' : '/onboarding'} replace />} />
       </Routes>
+      </Suspense>
       <PwaInstallBanner hasBottomNav={showNav} isOnboarding={isOnboardingPath} />
     </DeviceMockup>
   );

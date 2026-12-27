@@ -23,30 +23,28 @@ export function resolveUserTypeValue(value: unknown): UserType | undefined {
 }
 
 export function resolveUserTypeFromData(data: any | undefined): UserType {
-  if (data?.role === 'admin' || data?.isAdmin === true || data?.admin === true) {
+  if (data?.role === 'admin' || data?.isAdmin === true || data?.type === 'admin') {
     return UserType.ADMIN;
   }
 
-  return (
-    resolveUserTypeValue(
+  const resolved = resolveUserTypeValue(
       data?.type ??
         data?.accountType ??
         data?.typeCompte ??
         data?.profileType ??
         data?.userType ??
         data?.role
-    ) || UserType.VISITOR
-  );
+    );
+  return resolved && resolved !== UserType.ADMIN ? resolved : UserType.VISITOR;
 }
 
 export function hasExplicitUserType(data: any | undefined): boolean {
-  return Boolean(
-    resolveUserTypeValue(
+  const resolved = resolveUserTypeValue(
       data?.type ??
         data?.accountType ??
         data?.typeCompte ??
         data?.profileType ??
         data?.userType
-    )
-  );
+    );
+  return Boolean(resolved && (resolved !== UserType.ADMIN || data?.type === 'admin'));
 }

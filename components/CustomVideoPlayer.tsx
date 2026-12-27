@@ -1,3 +1,4 @@
+import { publicShareUrl } from '../services/mediaAuth';
 import React, { useRef, useState, useEffect } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, MoreVertical, Share2, Download, Flag } from 'lucide-react';
 import LikeButton from './LikeButton';
@@ -12,6 +13,7 @@ interface CustomVideoPlayerProps {
   caption?: string;
   isHD?: boolean;
   videoId?: string;
+  docPath?: string;
   userId?: string;
   title?: string;
   description?: string;
@@ -28,6 +30,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   caption,
   isHD = false,
   videoId,
+  docPath,
   userId,
   title,
   description,
@@ -49,7 +52,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Hook pour gérer les likes
-  const postDocPath = userId && videoId ? `users/${userId}/publication/${videoId}` : '';
+  const postDocPath = docPath && /^(users|user)\/[^/]+\/(publication|performances)\/[^/]+$/.test(docPath) ? docPath : '';
   const { isLiked, likeCount, handleLike, triggerAnimation } = useLike(postDocPath, initialLikeCount);
 
   useEffect(() => {
@@ -151,7 +154,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
       
       // URL de la vidéo (peut être personnalisée avec videoId si besoin)
       const shareUrl = videoId 
-        ? `${window.location.origin}/video/${videoId}` 
+        ? publicShareUrl(`/video/${encodeURIComponent(postDocPath || videoId)}`)
         : src;
 
       // Vérifier si l'API Web Share est disponible
@@ -191,7 +194,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
           const hashtagsText = hashtags.length > 0 ? '\n\n' + hashtags.map(tag => `#${tag}`).join(' ') : '';
           const shareText = `${shareTitle}${description ? '\n\n' + description : ''}${hashtagsText}`;
           const shareUrl = videoId 
-            ? `${window.location.origin}/video/${videoId}` 
+            ? publicShareUrl(`/video/${encodeURIComponent(postDocPath || videoId)}`)
             : src;
           const fullShareText = `${shareText}\n\n${shareUrl}`;
           

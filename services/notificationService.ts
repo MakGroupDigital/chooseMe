@@ -13,7 +13,7 @@ import {
   updateDoc,
   writeBatch
 } from 'firebase/firestore';
-import { getFirebaseApp } from './firebase';
+import { getFirebaseApp, getFirebaseAuth } from './firebase';
 
 export type AppNotificationType = 'message' | 'follow' | 'like' | 'comment' | 'reply';
 
@@ -78,11 +78,13 @@ export async function createAppNotification(input: {
   data?: Record<string, string>;
 }): Promise<void> {
   if (!input.recipientId || !input.actorId) return;
+  if (getFirebaseAuth().currentUser?.uid !== input.actorId) throw new Error('Session invalide.');
   if (input.recipientId === input.actorId) return;
 
   const db = getFirestore(getFirebaseApp());
   const actor = await getUserIdentity(input.actorId);
   const recipientCollection = await resolveUserCollection(input.recipientId);
+  if (getFirebaseAuth().currentUser?.uid !== input.actorId) throw new Error('Session invalide.');
 
   await addDoc(collection(db, recipientCollection, input.recipientId, 'notifications'), {
     type: input.type,
@@ -117,7 +119,9 @@ export function listenUserNotifications(
   let usersItems: AppNotification[] = [];
   let userItems: AppNotification[] = [];
 
+  let closed = false;
   const emit = () => {
+    if (closed || getFirebaseAuth().currentUser?.uid !== userId) return;
     const merged = [...usersItems, ...userItems].sort(
       (a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0)
     );
@@ -168,6 +172,7 @@ export function listenUserNotifications(
   );
 
   return () => {
+    closed = true;
     unsubUsers();
     unsubUser();
   };
@@ -183,6 +188,7 @@ function parseNotificationId(notificationId: string): { source: 'users' | 'user'
 }
 
 export async function markNotificationAsRead(userId: string, notificationId: string): Promise<void> {
+  if (getFirebaseAuth().currentUser?.uid !== userId) throw new Error('Session invalide.');
   const db = getFirestore(getFirebaseApp());
   const parsed = parseNotificationId(notificationId);
 
@@ -202,20 +208,20 @@ export async function markNotificationAsRead(userId: string, notificationId: str
 }
 
 export async function markAllNotificationsAsRead(userId: string): Promise<void> {
+  if (getFirebaseAuth().currentUser?.uid !== userId) throw new Error('Session invalide.');
   const db = getFirestore(getFirebaseApp());
   const [usersSnap, userSnap] = await Promise.all([
     getDocs(collection(db, 'users', userId, 'notifications')),
     getDocs(collection(db, 'user', userId, 'notifications'))
   ]);
 
-  const batch = writeBatch(db);
-  [...usersSnap.docs, ...userSnap.docs].forEach((d) => {
-    const data = d.data() as any;
-    if (!data.read) {
-      batch.update(d.ref, { read: true });
-    }
-  });
-  await batch.commit();
+  const unread = [...usersSnap.docs, ...userSnap.docs].filter(d => !d.data().read);
+  for (let offset = 0; offset < unread.length; offset += 400) {
+    if (getFirebaseAuth().currentUser?.uid !== userId) throw new Error('Session invalide.');
+    const batch = writeBatch(db);
+    unread.slice(offset, offset + 400).forEach(d => batch.update(d.ref, { read: true }));
+    await batch.commit();
+  }
 }
 
 export async function ensureBrowserNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {

@@ -13,13 +13,15 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  runTransaction,
   setDoc,
   Timestamp,
   updateDoc
 } from 'firebase/firestore';
-import { getFirebaseApp } from './firebase';
+import { getFirebaseApp, getFirebaseAuth } from './firebase';
 import { deleteObject, getDownloadURL, getStorage, ref, uploadBytes } from 'firebase/storage';
 import { createAppNotification } from './notificationService';
+import { getBlockedUsers } from './moderationService';
 
 export interface ChatUserMini {
   id: string;
@@ -61,6 +63,18 @@ function safeDate(value: any): Date | null {
   return null;
 }
 
+function requireActor(actorId: string) {
+  if (!actorId || getFirebaseAuth().currentUser?.uid !== actorId) throw new Error('Session invalide.');
+}
+async function requireMembership(conversationId: string, actorId: string): Promise<string[]> {
+  requireActor(actorId);
+  const snap = await getDoc(doc(getFirestore(getFirebaseApp()), 'conversations', conversationId));
+  const participants = snap.data()?.participants;
+  if (!snap.exists() || !Array.isArray(participants) || !participants.includes(actorId)) throw new Error('Conversation inaccessible.');
+  requireActor(actorId);
+  return participants;
+}
+
 function conversationIdFrom(userA: string, userB: string): string {
   return [userA, userB].sort().join('_');
 }
@@ -94,24 +108,27 @@ export async function getUserMiniProfile(userId: string): Promise<ChatUserMini> 
 
 export async function getOrCreateConversation(userA: string, userB: string): Promise<string> {
   const db = getFirestore(getFirebaseApp());
+  requireActor(userA);
+  if (!userB || userA === userB || getBlockedUsers().has(userB)) throw new Error('Destinataire invalide ou bloqué.');
   const conversationId = conversationIdFrom(userA, userB);
   const conversationRef = doc(db, 'conversations', conversationId);
-  const snap = await getDoc(conversationRef);
-
-  if (!snap.exists()) {
-    await setDoc(
-      conversationRef,
-      {
-        participants: [userA, userB],
-        lastMessage: '',
-        lastMessageSenderId: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      },
-      { merge: true }
-    );
-  }
-
+  await runTransaction(db, async transaction => {
+    requireActor(userA);
+    const snap = await transaction.get(conversationRef);
+    if (snap.exists()) {
+      const participants = snap.data()?.participants;
+      if (!Array.isArray(participants) || participants.length !== 2 || !participants.includes(userA) || !participants.includes(userB)) throw new Error('Conversation inaccessible.');
+      return;
+    }
+    requireActor(userA);
+    transaction.set(conversationRef, {
+      participants: [userA, userB].sort(),
+      lastMessage: '',
+      lastMessageSenderId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  });
   return conversationId;
 }
 
@@ -121,6 +138,8 @@ export async function uploadChatMedia(
   file: File | Blob,
   kind: 'audio' | 'video' | 'photo'
 ): Promise<string> {
+  const participants = await requireMembership(conversationId, senderId);
+  if (participants.some(uid => uid !== senderId && getBlockedUsers().has(uid))) throw new Error('Destinataire bloqué.');
   const storage = getStorage(getFirebaseApp());
   const blobType =
     (file as File).type ||
@@ -160,8 +179,11 @@ export async function sendMessage(
   const isEphemeral = Boolean(options?.expiresInSeconds && options.expiresInSeconds > 0);
   const [resolvedMediaUrl, resolvedStoragePath] = (options?.mediaUrl || '').split('|||');
 
+  const participants = await requireMembership(conversationId, senderId);
+  if (participants.some(uid => uid !== senderId && getBlockedUsers().has(uid))) throw new Error('Destinataire bloqué.');
   const messagesRef = collection(db, 'conversations', conversationId, 'messages');
-  await addDoc(messagesRef, {
+  const batch = writeBatch(db);
+  batch.set(doc(messagesRef), {
     type,
     text: normalized,
     mediaUrl: resolvedMediaUrl || '',
@@ -177,9 +199,6 @@ export async function sendMessage(
   });
 
   const conversationRef = doc(db, 'conversations', conversationId);
-  const conversationSnap = await getDoc(conversationRef);
-  const conversationData = conversationSnap.exists() ? (conversationSnap.data() as any) : {};
-  const participants: string[] = Array.isArray(conversationData?.participants) ? conversationData.participants : [];
   const recipientId = participants.find((p) => p !== senderId) || '';
   const lastMessageLabel =
     type === 'text'
@@ -190,21 +209,23 @@ export async function sendMessage(
           ? '📸 Photo'
           : '🎬 Vidéo';
 
-  await updateDoc(conversationRef, {
+  batch.update(conversationRef, {
     lastMessage: lastMessageLabel,
     lastMessageSenderId: senderId,
     updatedAt: serverTimestamp()
   });
 
+  requireActor(senderId);
+  await batch.commit();
   if (recipientId) {
     await createAppNotification({
       type: 'message',
       recipientId,
       actorId: senderId,
       title: 'Nouveau message',
-      body: lastMessageLabel,
+      body: 'Vous avez reçu un message.',
       data: { conversationId }
-    });
+    }).catch(error => console.warn('Notification non remise:', error));
   }
 }
 
@@ -216,13 +237,15 @@ export function listenUserConversations(
   // Uniquement les conversations de l'utilisateur (exigé par les règles Firestore).
   const conversationsRef = query(
     collection(db, 'conversations'),
-    where('participants', 'array-contains', userId),
-    orderBy('updatedAt', 'desc')
+    where('participants', 'array-contains', userId)
   );
 
+  let closed = false;
+  let revision = 0;
   const unsub = onSnapshot(
     conversationsRef,
     async (snap) => {
+      const revisionAtStart = ++revision;
       const raw = snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as any) }))
         .filter((item) => Array.isArray(item.participants) && item.participants.includes(userId));
@@ -230,7 +253,7 @@ export function listenUserConversations(
       const items = await Promise.all(
         raw.map(async (item) => {
           const otherUserId = (item.participants as string[]).find((p) => p !== userId) || userId;
-          const otherUser = await getUserMiniProfile(otherUserId);
+          const otherUser = await getUserMiniProfile(otherUserId).catch(() => ({id: otherUserId, displayName: 'Utilisateur', avatarUrl: '/assets/images/app_launcher_icon.png', type: ''}));
           return {
             id: item.id,
             participants: item.participants,
@@ -244,12 +267,12 @@ export function listenUserConversations(
       );
 
       items.sort((a, b) => (b.updatedAt?.getTime() || 0) - (a.updatedAt?.getTime() || 0));
-      callback(items);
+      if (!closed && revisionAtStart === revision && getFirebaseAuth().currentUser?.uid === userId) callback(items);
     },
-    () => callback([])
+    () => { ++revision; if (!closed) callback([]); }
   );
 
-  return () => unsub();
+  return () => { closed = true; unsub(); };
 }
 
 export function listenConversationMessages(
@@ -297,6 +320,7 @@ export async function armEphemeralMessage(
   openerId: string
 ): Promise<void> {
   const db = getFirestore(getFirebaseApp());
+  await requireMembership(conversationId, openerId);
   const messageRef = doc(db, 'conversations', conversationId, 'messages', messageId);
   const snap = await getDoc(messageRef);
   if (!snap.exists()) return;
@@ -313,20 +337,29 @@ export async function armEphemeralMessage(
   });
 }
 
+async function cleanupDeletedMedia(conversationId: string, storagePath: string) {
+  if (!storagePath.startsWith(`chat_media/${conversationId}/`) || storagePath.includes('..')) return;
+  try {
+    await deleteObject(ref(getStorage(getFirebaseApp()), storagePath));
+  } catch { /* document is already gone; storage policy can refuse cleanup */ }
+}
+
 export async function deleteMessageAndMedia(conversationId: string, message: ChatMessage): Promise<void> {
+  const actorId = getFirebaseAuth().currentUser?.uid || '';
+  await requireMembership(conversationId, actorId);
   const db = getFirestore(getFirebaseApp());
   const messageRef = doc(db, 'conversations', conversationId, 'messages', message.id);
-
-  if (message.storagePath) {
-    try {
-      const storage = getStorage(getFirebaseApp());
-      await deleteObject(ref(storage, message.storagePath));
-    } catch {
-      // ignore storage delete failures
-    }
-  }
-
-  await deleteDoc(messageRef);
+  const path = await runTransaction(db, async transaction => {
+    requireActor(actorId);
+    const snap = await transaction.get(messageRef);
+    if (!snap.exists()) return '';
+    const data = snap.data();
+    const expires = safeDate(data.expiresAt);
+    if (!data.ephemeral || !expires || expires.getTime() > Date.now()) return '';
+    transaction.delete(messageRef);
+    return typeof data.storagePath === 'string' ? data.storagePath : '';
+  });
+  if (path) await cleanupDeletedMedia(conversationId, path);
 }
 
 export async function markConversationMessagesRead(
@@ -334,16 +367,20 @@ export async function markConversationMessagesRead(
   readerId: string,
   messages: ChatMessage[]
 ): Promise<void> {
+  await requireMembership(conversationId, readerId);
   const unread = messages.filter((m) => m.senderId !== readerId && !(m.readBy || []).includes(readerId));
   if (unread.length === 0) return;
 
   const db = getFirestore(getFirebaseApp());
-  const batch = writeBatch(db);
-  unread.forEach((m) => {
-    const refDoc = doc(db, 'conversations', conversationId, 'messages', m.id);
-    batch.update(refDoc, { readBy: arrayUnion(readerId) });
-  });
-  await batch.commit();
+  for (let offset = 0; offset < unread.length; offset += 400) {
+    requireActor(readerId);
+    const batch = writeBatch(db);
+    unread.slice(offset, offset + 400).forEach((m) => {
+      const refDoc = doc(db, 'conversations', conversationId, 'messages', m.id);
+      batch.update(refDoc, { readBy: arrayUnion(readerId) });
+    });
+    await batch.commit();
+  }
 }
 
 export async function deleteSentMessageIfUnread(
@@ -351,36 +388,22 @@ export async function deleteSentMessageIfUnread(
   messageId: string,
   senderId: string
 ): Promise<boolean> {
+  await requireMembership(conversationId, senderId);
   const db = getFirestore(getFirebaseApp());
   const messageRef = doc(db, 'conversations', conversationId, 'messages', messageId);
-  const snap = await getDoc(messageRef);
-  if (!snap.exists()) return false;
-
-  const data = snap.data() as any;
-  if (data.senderId !== senderId) return false;
-
-  const readBy = Array.isArray(data.readBy) ? data.readBy : [];
-  const readByOthers = readBy.some((uid: string) => uid && uid !== senderId);
-  const wasOpenedByRecipient = Boolean(data.armedBy && data.armedBy !== senderId) || Boolean(data.expiresAt);
-  if (readByOthers || wasOpenedByRecipient) return false;
-
-  const message: ChatMessage = {
-    id: snap.id,
-    type: data.type || 'text',
-    text: data.text || '',
-    mediaUrl: data.mediaUrl || '',
-    storagePath: data.storagePath || '',
-    ephemeral: Boolean(data.ephemeral),
-    ttlSeconds: Number(data.ttlSeconds || 0),
-    armedBy: data.armedBy || '',
-    armedAt: safeDate(data.armedAt),
-    expiresAt: safeDate(data.expiresAt),
-    senderId: data.senderId || '',
-    readBy,
-    createdAt: safeDate(data.createdAt)
-  };
-
-  await deleteMessageAndMedia(conversationId, message);
+  const deleted = await runTransaction(db, async transaction => {
+    requireActor(senderId);
+    const snap = await transaction.get(messageRef);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    if (data.senderId !== senderId) return null;
+    const readBy = Array.isArray(data.readBy) ? data.readBy : [];
+    if (readBy.some((uid: string) => uid && uid !== senderId) || Boolean(data.armedBy) || Boolean(data.expiresAt)) return null;
+    transaction.delete(messageRef);
+    return { path: typeof data.storagePath === 'string' ? data.storagePath : '' };
+  });
+  if (!deleted) return false;
+  if (deleted.path) await cleanupDeletedMedia(conversationId, deleted.path);
 
   const messagesSnap = await getDocs(collection(db, 'conversations', conversationId, 'messages'));
   if (messagesSnap.empty) {
