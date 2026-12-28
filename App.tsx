@@ -8,13 +8,13 @@ import BottomNav from './components/BottomNav';
 import PermissionModal from './components/PermissionModal';
 import PwaInstallBanner from './components/PwaInstallBanner';
 import { UserType, UserProfile } from './types';
-import { getFirebaseAuth, getFirestoreDb } from './services/firebase';
-import { onAuthStateChanged, type Unsubscribe, type User as FirebaseUser } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, serverTimestamp, runTransaction } from 'firebase/firestore';
+import { getFirebaseAuth, getFirestoreDb, observeRestoredAuth } from './services/firebase';
+import { type Unsubscribe, type User as FirebaseUser } from 'firebase/auth';
+import { doc, getDocFromServer, onSnapshot, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { savePrivateContact, withoutPrivateContact } from './services/privateContactService';
 import { usePermissions } from './hooks/usePermissions';
-import { applyLanguage, applyTheme, loadAppSettings, SETTINGS_EVENT } from './services/appSettingsService';
-import { ensureBrowserNotificationPermission, listenUserNotifications, notifyBrowser } from './services/notificationService';
+import { applyLanguage, applyTheme, loadAppSettings, SETTINGS_EVENT, setSettingsOwner, notificationEnabled } from './services/appSettingsService';
+import { listenUserNotifications, notifyBrowser } from './services/notificationService';
 import { hasExplicitUserType, resolveUserTypeFromData, resolveUserTypeValue } from './utils/userType';
 
 const ModernOnboardingPage = lazy(() => import('./features/onboarding/ModernOnboardingPage'));
@@ -26,6 +26,7 @@ const ClubDashboard = lazy(() => import('./features/home/dashboards/ClubDashboar
 const PressDashboard = lazy(() => import('./features/home/dashboards/PressDashboard'));
 const LiveMatchesPage = lazy(() => import('./features/live_match/LiveMatchesPage'));
 const MatchDetailPage = lazy(() => import('./features/live_match/MatchDetailPage'));
+const SportsFixtureDetailPage = lazy(() => import('./features/live_match/SportsFixtureDetailPage'));
 const MyPredictionsPage = lazy(() => import('./features/live_match/MyPredictionsPage'));
 const WalletPage = lazy(() => import('./features/wallet/WalletPage'));
 const MessagesPage = lazy(() => import('./features/messages/MessagesPage'));
@@ -44,10 +45,12 @@ const SharedVideoPage = lazy(() => import('./features/content/SharedVideoPage'))
 const AdminDashboardPage = lazy(() => import('./features/admin/AdminDashboardPage'));
 
 const DeviceMockup: React.FC<{ children: React.ReactNode, showNav: boolean, userType?: UserType }> = ({ children, showNav, userType }) => {
-  const isHome = useLocation().pathname === '/home';
+  const deviceRoute = useLocation().pathname;
+  const isHome = deviceRoute === '/home';
+  const creationRoute = ['/create-content', '/record-performance', '/video-description'].includes(deviceRoute);
   return (
-    <div className={`relative h-[100dvh] bg-[#050505] flex flex-col font-sans overflow-hidden ${isHome ? 'choose-home-shell' : ''}`}>
-      <div className={`flex-1 min-h-0 overflow-y-auto relative custom-scrollbar bg-[#050505] ${showNav && !isHome ? 'pb-32' : ''} ${isHome ? 'choose-home-viewport' : ''}`}>
+    <div className={`relative h-[100dvh] bg-[#050505] flex flex-col font-sans overflow-hidden ${isHome ? 'choose-home-shell' : ''} ${creationRoute ? 'cm-creation-shell' : ''}`}>
+      <div className={`flex-1 min-h-0 overflow-y-auto relative custom-scrollbar bg-[#050505] ${showNav && !isHome ? 'pb-32' : ''} ${isHome ? 'choose-home-viewport' : ''} ${creationRoute ? 'cm-creation-host' : ''}`}>
         {children}
       </div>
       {showNav && <BottomNav userType={userType || UserType.ATHLETE} />}
@@ -60,13 +63,15 @@ const isAdminProfile = (profile: UserProfile | null): boolean =>
 
 // Stable component identities: a profile or notification snapshot must not remount the feed.
 const RequireAuth: React.FC<{ user: UserProfile | null; children: React.ReactNode; allowIncompleteProfile?: boolean }> = ({ user, children, allowIncompleteProfile = false }) => {
-  if (!user) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!user) return <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search }} />;
   if (user.needsProfileType && !allowIncompleteProfile) return <Navigate to="/onboarding/type" replace />;
   return <>{children}</>;
 };
 
 const RequireAdmin: React.FC<{ user: UserProfile | null; children: React.ReactNode }> = ({ user, children }) => {
-  if (!user) return <Navigate to="/login" replace />;
+  const location = useLocation();
+  if (!user) return <Navigate to="/login" replace state={{ returnTo: location.pathname + location.search }} />;
   if (!isAdminProfile(user)) return <Navigate to="/home" replace />;
   return <>{children}</>;
 };
@@ -88,19 +93,21 @@ const App: React.FC = () => {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [selectedOnboardingType, setSelectedOnboardingType] = useState<UserType | undefined>(() => readStoredOnboardingType());
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState('');
+  const [sessionRetry, setSessionRetry] = useState(0);
   const [feedClearView, setFeedClearView] = useState(false);
   const seenNotificationIdsRef = useRef<Set<string>>(new Set());
   const location = useLocation();
-  const { isModalOpen, currentPermission, handleAllow, handleDeny } = usePermissions();
+  const { isModalOpen, currentPermission, handleAllow, handleDeny, dismissPermissionRequest } = usePermissions();
+  useEffect(() => { dismissPermissionRequest(); }, [user?.uid, dismissPermissionRequest]);
 
   useEffect(() => {
     const currentSettings = loadAppSettings();
     applyTheme(currentSettings.theme);
     applyLanguage(currentSettings.language);
 
-    const handleSettingsChanged = (event: Event) => {
-      const customEvent = event as CustomEvent;
-      const next = customEvent.detail || loadAppSettings();
+    const handleSettingsChanged = () => {
+      const next = loadAppSettings();
       applyTheme(next.theme);
       applyLanguage(next.language);
     };
@@ -115,20 +122,32 @@ const App: React.FC = () => {
 
     window.addEventListener(SETTINGS_EVENT, handleSettingsChanged as EventListener);
     window.addEventListener('storage', handleStorage);
+    const systemTheme = window.matchMedia('(prefers-color-scheme: light)');
+    const handleSystemTheme = () => { if (loadAppSettings().theme === 'system') applyTheme('system'); };
+    systemTheme.addEventListener?.('change', handleSystemTheme);
 
     const auth = getFirebaseAuth();
     const db = getFirestoreDb();
 
     let profileUnsub: Unsubscribe | null = null;
     let generation = 0;
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
+    let observedUid: string | null | undefined;
+    setLoading(true); setSessionError('');
+    profileTimer = setTimeout(() => { if (observedUid === undefined) { setSessionError('Vérification de session en attente. Vérifiez la connexion et réessayez.'); setLoading(false); } }, 15000);
 
     const handleFirebaseUser = (fbUser: FirebaseUser | null) => {
+      if (observedUid === (fbUser?.uid || null)) return;
+      observedUid = fbUser?.uid || null;
+      clearTimeout(profileTimer);
       profileUnsub?.();
       profileUnsub = null;
       const session = ++generation;
+      setSettingsOwner(fbUser?.uid || '');
       let snapshotRevision = 0;
       const isCurrent = () => generation === session && auth.currentUser?.uid === fbUser?.uid;
       setUser(null);
+      setSessionError('');
       setFeedClearView(false);
 
       if (!fbUser) {
@@ -137,6 +156,7 @@ const App: React.FC = () => {
         return;
       }
       setLoading(true);
+      profileTimer = setTimeout(() => { if (isCurrent()) { setSessionError('Votre session est reconnue, mais le profil ne répond pas. Vérifiez la connexion et réessayez.'); setLoading(false); } }, 15000);
       try {
         // Utiliser onSnapshot pour écouter les changements en temps réel
         const usersDocRef = doc(db, 'users', fbUser.uid);
@@ -174,12 +194,6 @@ const App: React.FC = () => {
           }
         });
 
-        const fallbackProfile = () => mapProfile({
-          email: fbUser.email || '',
-          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur',
-          avatarUrl: fbUser.photoURL || '',
-          needsProfileType: true
-        });
 
         profileUnsub = onSnapshot(
           usersDocRef,
@@ -189,9 +203,9 @@ const App: React.FC = () => {
             const isLatest = () => isCurrent() && revision === snapshotRevision;
             try {
               let data = snap.data() as any | undefined;
-              if (!data && snap.metadata.fromCache) return; // Absence locale n’est pas preuve d’absence serveur.
+              if (snap.metadata.fromCache && (!data || !hasChosenType(data) || canonicalAdmin(data))) return; // Cache incomplet/admin ne doit pas provoquer de redirection ni conférer de rôle.
               if (!data) {
-                const legacySnap = await getDoc(userDocRef);
+                const legacySnap = await getDocFromServer(userDocRef);
                 if (!isLatest()) return;
                 const legacy = legacySnap.data() as any | undefined;
                 const displayName = legacy?.displayName || legacy?.display_name || fbUser.displayName || fbUser.email?.split('@')[0] || 'Utilisateur';
@@ -222,46 +236,56 @@ const App: React.FC = () => {
                     if (isCurrent()) void savePrivateContact(fbUser.uid, { email: fbUser.email || legacy?.email || legacy?.mail || '', phoneNumber: legacy?.phoneNumber || legacy?.phone_number || legacy?.phone || '' });
                   } catch {
                     // Le profil peut être indisponible temporairement; ne jamais revendiquer une écriture réussie.
-                    console.warn('Initialisation du profil différée.');
+                    throw new Error('Initialisation du profil différée.');
                   }
                 }
               }
 
               if (!isLatest()) return;
+              clearTimeout(profileTimer);
+              setSessionError('');
               setUser(mapProfile(data));
               setLoading(false);
             } catch {
               if (!isLatest()) return;
-              setUser(fallbackProfile());
+              clearTimeout(profileTimer);
+              setSessionError('Session reconnue, profil indisponible. Réessayez sans vous reconnecter.');
               setLoading(false);
             }
           },
           () => {
             if (!isCurrent()) return;
             ++snapshotRevision;
-            setUser(fallbackProfile());
+            clearTimeout(profileTimer);
+            setSessionError('Session reconnue, profil indisponible. Réessayez sans vous reconnecter.');
             setLoading(false);
           }
         );
 
       } catch (e) {
         if (isCurrent()) {
-          setUser(null);
+          clearTimeout(profileTimer);
+          setSessionError('Session reconnue, profil indisponible. Réessayez sans vous reconnecter.');
           setLoading(false);
         }
       }
     };
 
-    const authUnsub = onAuthStateChanged(auth, handleFirebaseUser);
+    const authUnsub = observeRestoredAuth(handleFirebaseUser, () => {
+      clearTimeout(profileTimer);
+      setSessionError('Impossible de vérifier votre session. Vérifiez la connexion et réessayez.'); setLoading(false);
+    });
 
     return () => {
       window.removeEventListener(SETTINGS_EVENT, handleSettingsChanged as EventListener);
       window.removeEventListener('storage', handleStorage);
+      systemTheme.removeEventListener?.('change', handleSystemTheme);
       generation += 1;
+      clearTimeout(profileTimer);
       authUnsub();
       profileUnsub?.();
     };
-  }, []);
+  }, [sessionRetry]);
 
   useEffect(() => {
     if (!user?.uid) return;
@@ -269,13 +293,12 @@ const App: React.FC = () => {
     let active = true;
     const owner = user.uid;
 
-    void ensureBrowserNotificationPermission();
     const unsub = listenUserNotifications(user.uid, (items) => {
       if (!active || getFirebaseAuth().currentUser?.uid !== owner) return;
       items.forEach((item) => {
         if (seenNotificationIdsRef.current.has(item.id)) return;
         seenNotificationIdsRef.current.add(item.id);
-        if (!item.read) {
+        if (!item.read && notificationEnabled(item.type, loadAppSettings(owner))) {
           notifyBrowser(item.title, item.body);
         }
       });
@@ -317,6 +340,13 @@ const App: React.FC = () => {
   };
 
   if (loading) return <SplashPage />;
+  if (sessionError) return <div role="alert" className="min-h-screen bg-[#050505] flex flex-col items-center justify-center p-6 text-white text-center gap-4">
+      <p>{sessionError}</p>
+      <button type="button" className="rounded-xl py-3 px-5 bg-[#19DB8A] text-black font-semibold" onClick={() => setSessionRetry(value => value + 1)}>Réessayer</button>
+    </div>;
+  const returnTo = (location.state as { returnTo?: unknown } | null)?.returnTo;
+  const afterLogin = typeof returnTo === 'string' && /^\/(?!\/)/.test(returnTo) && !returnTo.includes('\\') &&
+    !/^\/(login|onboarding|splash)(?:[/?#]|$)/.test(returnTo) ? returnTo : '/home';
 
   const hideNavOn = ['/onboarding', '/login', '/onboarding/type', '/onboarding/register', '/splash', '/create-content', '/video-description', '/record-performance', '/settings', '/settings/become-athlete'];
   const hideNavByPrefix: string[] = [];
@@ -338,6 +368,8 @@ const App: React.FC = () => {
           title={currentPermission.title}
           description={currentPermission.description}
           icon={currentPermission.icon}
+          allowLabel={currentPermission.allowLabel}
+          denyLabel={currentPermission.denyLabel}
           onAllow={handleAllow}
           onDeny={handleDeny}
         />
@@ -348,7 +380,7 @@ const App: React.FC = () => {
         <Route path="/onboarding" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : '/home'} replace /> : <ModernOnboardingPage />} />
         <Route path="/onboarding/register" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : '/home'} replace /> : <OnboardingCreateAccountPage selectedType={selectedOnboardingType} />} />
         <Route path="/onboarding/type" element={user && !user.needsProfileType ? <Navigate to="/home" replace /> : <OnboardingChooseTypePage onSelect={handleSelectType} />} />
-        <Route path="/login" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : '/home'} replace /> : <LoginPage onLogin={handleLogin} />} />
+        <Route path="/login" element={user ? <Navigate to={user.needsProfileType ? '/onboarding/type' : afterLogin} replace /> : <LoginPage onLogin={handleLogin} />} />
         
         <Route path="/home" element={<RequireAuth user={user}><DashboardRouter userType={user?.type || UserType.VISITOR} profileSport={user?.sport} /></RequireAuth>} />
         <Route path="/dashboard/athlete" element={<RequireAuth user={user}><AthleteDashboard /></RequireAuth>} />
@@ -362,6 +394,7 @@ const App: React.FC = () => {
         <Route path="/record-performance" element={<RequireAuth user={user}><PerformanceRecordingPage userType={user?.type || UserType.VISITOR} /></RequireAuth>} />
         <Route path="/live-match" element={<LiveMatchesPage />} />
         <Route path="/live-match/:id" element={<MatchDetailPage />} />
+        <Route path="/sports-fixture/:id" element={<SportsFixtureDetailPage />} />
         <Route path="/my-predictions" element={<RequireAuth user={user}><MyPredictionsPage /></RequireAuth>} />
         <Route path="/messages" element={<RequireAuth user={user}><MessagesPage /></RequireAuth>} />
         <Route path="/messages/:conversationId" element={<RequireAuth user={user}><MessagesPage /></RequireAuth>} />

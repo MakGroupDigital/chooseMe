@@ -184,7 +184,7 @@ const AthletePublicProfilePage: React.FC<{ viewerType?: UserType }> = ({ viewerT
 
   return (
     <div className="min-h-screen bg-[#050505]">
-      <div className="h-56 bg-gradient-to-br from-[#208050] to-[#0A0A0A] relative">
+      <div data-theme-surface="media" className="h-56 bg-gradient-to-br from-[#208050] to-[#0A0A0A] relative">
         <div className="absolute top-12 left-6 right-6 flex justify-between z-10">
           <button onClick={() => navigate(-1)} className="p-2 bg-black/20 rounded-full text-white backdrop-blur-md">
             <ChevronLeft size={24} />

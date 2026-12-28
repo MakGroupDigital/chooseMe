@@ -80,7 +80,7 @@ const ModernOnboardingPage: React.FC = () => {
 
   return (
     <div
-      className="relative h-screen w-full overflow-hidden bg-black"
+      data-theme-surface="media" className="relative h-screen w-full overflow-hidden bg-black"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >

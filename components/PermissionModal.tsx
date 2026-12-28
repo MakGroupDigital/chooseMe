@@ -6,6 +6,8 @@ interface PermissionModalProps {
   title: string;
   description: string;
   icon: string;
+  allowLabel?: string;
+  denyLabel?: string;
   onAllow: () => Promise<void>;
   onDeny: () => void;
 }
@@ -15,6 +17,8 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
   title,
   description,
   icon,
+  allowLabel = "Autoriser",
+  denyLabel = "Plus tard",
   onAllow,
   onDeny
 }) => {
@@ -91,7 +95,7 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
             className="flex-1 py-3 rounded-full bg-white/10 border border-white/20 text-white font-semibold hover:bg-white/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             <X size={18} />
-            Refuser
+            {denyLabel}
           </button>
           <button
             onClick={handleAllow}
@@ -101,12 +105,12 @@ const PermissionModal: React.FC<PermissionModalProps> = ({
             {loading ? (
               <>
                 <div className="w-4 h-4 border-2 border-black border-t-transparent rounded-full animate-spin" />
-                Activation...
+                Patientez…
               </>
             ) : (
               <>
                 <Check size={18} />
-                Autoriser
+                {allowLabel}
               </>
             )}
           </button>

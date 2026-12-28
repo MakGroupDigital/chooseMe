@@ -1,0 +1,3 @@
+[default]
+description = "Only native ChooseMe sign-in and availability"
+permissions = ["allow-status", "allow-google", "allow-apple", "allow-apple-deletion"]

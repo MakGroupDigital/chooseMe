@@ -2,10 +2,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, CheckCheck, ArrowLeft, Heart, MessageCircle, UserPlus, Mail } from 'lucide-react';
 import { useAuth } from '../../services/firebase';
+import { loadAppSettings, notificationEnabled, SETTINGS_EVENT } from '../../services/appSettingsService';
 import {
   AppNotification,
   listenUserNotifications,
-  markAllNotificationsAsRead,
   markNotificationAsRead
 } from '../../services/notificationService';
 
@@ -13,6 +13,15 @@ const NotificationsPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser, loading: authLoading } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [settings, setSettings] = useState(() => loadAppSettings(currentUser?.uid || ''));
+  useEffect(() => {
+    const refresh = () => setSettings(loadAppSettings(currentUser?.uid || ''));
+    refresh();
+    window.addEventListener(SETTINGS_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    return () => { window.removeEventListener(SETTINGS_EVENT, refresh); window.removeEventListener('storage', refresh); };
+  }, [currentUser?.uid]);
+  const visibleNotifications = useMemo(() => notifications.filter(n => notificationEnabled(n.type, settings)), [notifications, settings]);
 
   useEffect(() => {
     if (!authLoading && !currentUser) {
@@ -27,7 +36,7 @@ const NotificationsPage: React.FC = () => {
     return () => unsub();
   }, [currentUser?.uid]);
 
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
+  const unreadCount = useMemo(() => visibleNotifications.filter((n) => !n.read).length, [visibleNotifications]);
 
   const getReportageIdFromDocPath = (docPath?: string) => {
     if (!docPath) return '';
@@ -95,7 +104,7 @@ const NotificationsPage: React.FC = () => {
           <h1 className="text-2xl font-readex font-bold text-white">Alertes</h1>
         </div>
         <button
-          onClick={() => markAllNotificationsAsRead(currentUser.uid)}
+          onClick={() => void Promise.all(visibleNotifications.filter(n => !n.read).map(n => markNotificationAsRead(currentUser.uid, n.id))).catch(() => alert('Lecture non confirmée. Réessayez.'))}
           className="text-[#19DB8A] text-xs font-bold flex items-center gap-1"
         >
           <CheckCheck size={14} />
@@ -104,13 +113,13 @@ const NotificationsPage: React.FC = () => {
       </div>
 
       <div className="p-4 space-y-3">
-        {notifications.length === 0 && (
+        {visibleNotifications.length === 0 && (
           <div className="text-center py-14">
             <Bell className="mx-auto mb-3 text-white/20" size={34} />
-            <p className="text-white/65 text-sm">Aucune notification.</p>
+            <p className="text-white/65 text-sm">Aucune alerte correspondant à vos préférences.</p>
           </div>
         )}
-        {notifications.map((n) => {
+        {visibleNotifications.map((n) => {
           const meta = getNotificationMeta(n);
           const Icon = meta.Icon;
           return (

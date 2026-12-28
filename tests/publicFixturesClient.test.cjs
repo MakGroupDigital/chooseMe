@@ -1,0 +1,18 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript');
+const root=path.resolve(__dirname,'..');
+const text=fs.readFileSync(path.join(root,'services/publicFixturesService.ts'),'utf8');
+assert.equal(text,fs.readFileSync(path.join(root,'Choose Me iOS/services/publicFixturesService.ts'),'utf8'));
+const calls=[],cache=new Map();
+const stub={doc(db,collection,key){assert.equal(collection,'publicFixtures');assert(['bl1','pl','ucl','uel2026'].includes(key));calls.push([collection,key]);return key;},getDocFromServer:async key=>({exists:()=>cache.has(key),data:()=>cache.get(key)})};
+const code=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const m=new Module('publicFixturesService');m.require=(id)=>id==='firebase/firestore'?stub:id==='./firebase'?{getFirestoreDb:()=>({})}:require(id);m._compile(code,'publicFixturesService.cjs');
+const api=m.exports;
+const now=Date.parse('2026-12-28T12:00:00.000Z');
+const snap=(league='bl1')=>({version:1,source:'OpenLigaDB',license:'ODbL-1.0',league,leagueName:api.PUBLIC_FIXTURE_LEAGUES[league],season:2026,fetchedAt:'2026-12-28T10:00:00.000Z',items:[{id:'ol:'+league+':2026:1',kickoff:'2026-12-28T11:00:00.000Z',home:'Synthetic A',away:'Synthetic B',finalScore:null,logo:'https://not-authorized.test',walletId:'not-exposed'}]});
+test('client allowlist projects no external logo / financial field',()=>{const f=api.parseFixtureSnapshot(snap(),'bl1')[0];assert(!('logo' in f));assert(!('walletId' in f));assert.equal(api.initials(f.home),'SA');});
+test('reject bad source, license, league, namespaced ID, timestamp and nonnumeric scores',()=>{for(const patch of [{source:'TSDB'},{license:'unknown'},{league:'pl'},{version:2},{fetchedAt:'bad'}, {items:[]},{items:[{...snap().items[0],id:'historical'}]},{items:[{...snap().items[0],kickoff:'invalid'}]},{items:[{...snap().items[0],finalScore:['0',1]}]}])assert.equal(api.parseFixtureSnapshot({...snap(),...patch},'bl1'),null);});
+test('past unknown result is unconfirmed and never 0-0/live',()=>{const f=api.parseFixtureSnapshot(snap(),'bl1')[0];assert.equal(api.fixtureStatus(f,now),'unconfirmed');assert.equal(api.fixtureStatus({...f,kickoff:'2026-12-29T11:00:00.000Z'},now),'scheduled');assert.equal(api.fixtureStatus({...f,finalScore:[0,0]},now),'finished');});
+test('freshness age and future timestamps',()=>{const f=api.parseFixtureSnapshot(snap(),'bl1')[0];assert(!api.fixtureIsStale(f,now));assert(api.fixtureIsStale({...f,fetchedAt:'2026-12-27T10:00:00.000Z'},now));assert(api.fixtureIsStale({...f,fetchedAt:'2026-12-29T10:00:00.000Z'},now));});
+test('list reads four exact public documents and surfaces missing leagues',async()=>{cache.clear();calls.length=0;cache.set('pl',snap('pl'));const r=await api.loadPublicFixtures();assert.equal(r.fixtures.length,1);assert.equal(r.missing.length,3);assert.equal(calls.length,4);});
+test('no legacy fallback when all public data missing',async()=>{cache.clear();calls.length=0;await assert.rejects(api.loadPublicFixtures());assert.equal(calls.length,4);});
+test('detail guards invalid historical ID without network',async()=>{calls.length=0;assert.equal(await api.loadPublicFixture('legacy-123'),null);assert.equal(calls.length,0);cache.set('bl1',snap());assert.equal((await api.loadPublicFixture('ol:bl1:2026:1')).id,'ol:bl1:2026:1');assert.equal(calls.length,1);});

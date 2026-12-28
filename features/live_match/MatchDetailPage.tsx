@@ -186,14 +186,7 @@ const MatchDetailPage: React.FC = () => {
             {/* Team A */}
             <div className="flex flex-col items-center flex-1">
               <div className="w-20 h-20 mb-3 flex items-center justify-center bg-white/5 rounded-full">
-                <img 
-                  src={match.teamALogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(match.teamAName)}&background=19DB8A&color=000&size=80`} 
-                  alt={match.teamAName}
-                  className="w-16 h-16 object-contain"
-                  onError={(e) => {
-                    e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(match.teamAName)}&background=19DB8A&color=000&size=80`;
-                  }}
-                />
+                <span className="rounded-full bg-white/10 text-white font-bold w-10 h-10 grid place-items-center flex-none" aria-hidden="true">{match.teamAName?.trim().split(/\s+/).slice(0,2).map(x=>x.charAt(0)).join('').toUpperCase()}</span>
               </div>
               <p className="font-bold text-center">{match.teamAName}</p>
             </div>
@@ -230,14 +223,7 @@ const MatchDetailPage: React.FC = () => {
             {/* Team B */}
             <div className="flex flex-col items-center flex-1">
               <div className="w-20 h-20 mb-3 flex items-center justify-center bg-white/5 rounded-full">
-                <img 
-                  src={match.teamBLogo || `https://ui-avatars.com/api/?name=${encodeURIComponent(match.teamBName)}&background=FF8A3C&color=fff&size=80`} 
-                  alt={match.teamBName}
-                  className="w-16 h-16 object-contain"
-                  onError={(e) => {
-                    e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(match.teamBName)}&background=FF8A3C&color=fff&size=80`;
-                  }}
-                />
+                <span className="rounded-full bg-white/10 text-white font-bold w-10 h-10 grid place-items-center flex-none" aria-hidden="true">{match.teamBName?.trim().split(/\s+/).slice(0,2).map(x=>x.charAt(0)).join('').toUpperCase()}</span>
               </div>
               <p className="font-bold text-center">{match.teamBName}</p>
             </div>

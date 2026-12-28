@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Search, Heart, MessageCircle, Send, Volume2, VolumeX, Flag } from 'lucide-react';
+import { Bell, Search, Heart, MessageCircle, Send, Volume2, VolumeX, Flag, Play, Pause } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { UserType, FeedPost, PostComment, PostCommentReply } from '../../types';
 import { fetchVideoFeed } from '../../services/feedService';
@@ -14,7 +14,7 @@ import { shareVideoPost } from '../../services/shareService';
 import { useAuth, getFirebaseAuth } from '../../services/firebase';
 import { getFirestoreDb } from '../../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
-import { loadAppSettings, SETTINGS_EVENT } from '../../services/appSettingsService';
+import { loadAppSettings, SETTINGS_EVENT, feedMediaPolicy, toggleVisibleVideo } from '../../services/appSettingsService';
 import { normalizeEngagementCount } from '../../utils/engagement';
 import ReportSheet from '../../components/ReportSheet';
 import { BLOCKED_EVENT, getBlockedUsers, syncBlockedUsers } from '../../services/moderationService';
@@ -53,8 +53,9 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
   const [followingLoading, setFollowingLoading] = useState<Set<string>>(new Set());
   const [currentUserData, setCurrentUserData] = useState<any>(null);
   const [recentlySeenVideos, setRecentlySeenVideos] = useState<Set<string>>(new Set());
-  const [autoplayEnabled, setAutoplayEnabled] = useState(true);
-  const [dataSaverEnabled, setDataSaverEnabled] = useState(false);
+  const [autoplayEnabled, setAutoplayEnabled] = useState(() => loadAppSettings(currentUser?.uid || '').autoplayVideos);
+  const [manualPlaying, setManualPlaying] = useState(false);
+  const [dataSaverEnabled, setDataSaverEnabled] = useState(() => loadAppSettings(currentUser?.uid || '').dataSaver);
   const [videoErrors, setVideoErrors] = useState<Set<string>>(new Set());
   const [isClearView, setIsClearView] = useState(false);
   const [likedBurstPostId, setLikedBurstPostId] = useState<string | null>(null);
@@ -247,7 +248,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
     if (activeVideoRef.current && activeVideoRef.current !== current) activeVideoRef.current.pause();
     activeVideoRef.current = current || null;
     if (current && autoplayEnabled) void current.play().catch(() => {});
-    else current?.pause();
+    else { current?.pause(); setManualPlaying(false); }
     const post = feed[visibleIndex];
     if (!post || loading) return;
     const key = getFeedPostKey(post);
@@ -339,7 +340,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
   // Charger les réglages applicatifs qui impactent le feed
   useEffect(() => {
     const applySettings = () => {
-      const appSettings = loadAppSettings();
+      const appSettings = loadAppSettings(userId);
       setAutoplayEnabled(appSettings.autoplayVideos);
       setDataSaverEnabled(appSettings.dataSaver);
       if (appSettings.dataSaver) {
@@ -355,7 +356,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
       window.removeEventListener(SETTINGS_EVENT, applySettings as EventListener);
       window.removeEventListener('storage', applySettings);
     };
-  }, []);
+  }, [userId]);
 
   const toggleLike = async (post: FeedPost) => {
     if (!userId) {
@@ -855,7 +856,8 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
           const isPostLiked = Boolean(post.docPath && likedPosts.has(post.docPath));
           const showLikeBurst = likedBurstPostId === post.id;
           const isNear = Math.abs(visibleIndex - index) <= 1;
-          const mountVideo = isNear && (!dataSaverEnabled || visibleIndex === index);
+          const mediaPolicy = feedMediaPolicy(index, visibleIndex, autoplayEnabled, dataSaverEnabled);
+          const mountVideo = mediaPolicy.mount;
 
           return (
           <div
@@ -864,7 +866,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
             aria-label={`Publication ${index + 1} sur ${feed.length}`}
             onClick={() => setIsClearView((prev) => !prev)}
           >
-            {!isNear ? null : post.type === 'photo' ? (
+            {!mediaPolicy.mount ? null : post.type === 'photo' ? (
               <img
                 id={`photo-${index}`}
                 src={post.url}
@@ -879,11 +881,11 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
               src={post.url}
               poster={post.thumbnail || post.userAvatar || '/assets/images/app_launcher_icon.png'}
               className="choose-feed-video"
-              autoPlay={autoplayEnabled && index === visibleIndex}
+              autoPlay={mediaPolicy.autoplay}
               muted={isMuted}
               loop
               playsInline
-              preload={dataSaverEnabled ? 'metadata' : (index === visibleIndex || index === visibleIndex + 1 ? 'auto' : 'metadata')}
+              preload={mediaPolicy.preload}
               onError={(event) => {
                 const video = event.currentTarget;
                 if (!video.error || video.error.code === 1) return;
@@ -911,9 +913,22 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
                 if (index !== visibleIndex) { event.currentTarget.pause(); return; }
                 if (activeVideoRef.current && activeVideoRef.current !== event.currentTarget) activeVideoRef.current.pause();
                 activeVideoRef.current = event.currentTarget;
+                setManualPlaying(true);
               }}
+              onPause={() => { if (index === visibleIndex) setManualPlaying(false); }}
             />
             ) : null}
+
+            {!autoplayEnabled && index === visibleIndex && post.type !== 'photo' && mountVideo && !videoErrors.has(post.id) && (
+              <button type="button" aria-label={manualPlaying ? 'Mettre la vidéo en pause' : 'Lire la vidéo'}
+                className="absolute z-20 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black/65 border border-white/40 p-4 text-white"
+                onClick={event => {
+                  event.stopPropagation();
+                  const video = scrollRef.current?.querySelector<HTMLVideoElement>(`#video-${index}`);
+                  if (!video) return;
+                  void toggleVisibleVideo(video, index, visibleIndex).then(playing => setManualPlaying(playing));
+                }}>{manualPlaying ? <Pause size={24} /> : <Play size={24} />}</button>
+            )}
 
             {isNear && post.type !== 'photo' && videoErrors.has(post.id) && (
               <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/70 px-6 text-center">

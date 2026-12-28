@@ -291,14 +291,7 @@ const MyPredictionsPage: React.FC = () => {
                 {/* Match Info */}
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-3 flex-1">
-                    <img 
-                      src={match.teamALogo} 
-                      alt={match.teamAName}
-                      className="w-8 h-8 object-contain"
-                      onError={(e) => {
-                        e.currentTarget.src = 'https://via.placeholder.com/32?text=T';
-                      }}
-                    />
+                    <span className="rounded-full bg-white/10 text-white font-bold w-10 h-10 grid place-items-center flex-none" aria-hidden="true">{match.teamAName?.trim().split(/\s+/).slice(0,2).map(x=>x.charAt(0)).join('').toUpperCase()}</span>
                     <span className="text-white text-sm font-medium">{match.teamAName}</span>
                   </div>
 
@@ -316,14 +309,7 @@ const MyPredictionsPage: React.FC = () => {
 
                   <div className="flex items-center gap-3 flex-1 justify-end">
                     <span className="text-white text-sm font-medium text-right">{match.teamBName}</span>
-                    <img 
-                      src={match.teamBLogo} 
-                      alt={match.teamBName}
-                      className="w-8 h-8 object-contain"
-                      onError={(e) => {
-                        e.currentTarget.src = 'https://via.placeholder.com/32?text=T';
-                      }}
-                    />
+                    <span className="rounded-full bg-white/10 text-white font-bold w-10 h-10 grid place-items-center flex-none" aria-hidden="true">{match.teamBName?.trim().split(/\s+/).slice(0,2).map(x=>x.charAt(0)).join('').toUpperCase()}</span>
                   </div>
                 </div>
 

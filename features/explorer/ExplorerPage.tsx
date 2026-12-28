@@ -1,3 +1,4 @@
+import NewsEditorial from './NewsEditorial';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Filter, Star, MapPin, ChevronRight, Newspaper, TrendingUp, Heart, Share2, Check, UserPlus, PlayCircle, FileText, MessageCircle } from 'lucide-react';
@@ -311,6 +312,16 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
     }
   };
 
+  if (!isScout) return <NewsEditorial
+    title={isPress ? 'Presse' : 'Actualités'} items={filteredReportages} categories={availableArticleCategories}
+    category={selectedArticleCategory} setCategory={setSelectedArticleCategory}
+    search={searchQuery} setSearch={setSearchQuery} loading={loadingReportages} error={loadError}
+    retry={() => setRetryKey(k => k + 1)} liked={likedReportages} following={followingMedia}
+    busy={actionLoading} currentUserId={currentUserId} categoryOf={inferArticleCategory}
+    open={r => navigate(`/explorer/reportage/${r.id}`, { state: { reportage:r } })}
+    like={handleLikeReportage} share={handleShareReportage} follow={handleFollowMedia}
+  />;
+
   return (
     <div className="p-6 pb-32 min-h-full bg-[#050505]">
       <header className="mb-6 pt-4">
@@ -337,7 +348,7 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
         </button>
       </div>
 
-      {isScout ? (
+      {
         /* TALENT SEARCH VIEW */
         <div className="space-y-4">
           <div className="flex overflow-x-auto gap-2 pb-1 custom-scrollbar">
@@ -433,154 +444,7 @@ const ExplorerPage: React.FC<{ userType: UserType }> = ({ userType }) => {
               </div>
             ))}
         </div>
-      ) : (
-        /* PRESS / NEWS VIEW */
-        <div className="space-y-6">
-          {/* Filtres catégories */}
-          <div className="sticky top-0 z-20 -mx-6 -mt-2 border-b border-white/[0.06] bg-[#050505]/92 px-6 py-3 backdrop-blur-xl">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[10px] font-black uppercase tracking-[0.22em] text-white/35">Catégories</span>
-              <span className="rounded-full bg-[#19DB8A]/10 px-2 py-1 text-[10px] font-black text-[#19DB8A]">
-                CAN 2026
-              </span>
-            </div>
-            <div className="flex overflow-x-auto gap-2 pb-1 custom-scrollbar">
-            {availableArticleCategories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedArticleCategory(cat)}
-                className={`px-3.5 py-2 rounded-full text-[11px] font-black whitespace-nowrap border transition ${
-                  cat === selectedArticleCategory
-                    ? 'bg-[#19DB8A] border-[#19DB8A] text-black shadow-[0_10px_22px_rgba(25,219,138,0.18)]'
-                    : 'bg-[#0A0A0A] border-white/10 text-white/50'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-            </div>
-          </div>
-
-          {/* SECTION REPORTAGES VIDÉO */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-white">
-                <Newspaper size={16} className="text-[#19DB8A]" />
-                Articles et reportages
-              </h2>
-              {loadingReportages && <span className="text-white/40 text-[10px]">Chargement...</span>}
-            </div>
-            {loadError && <button className="text-sm text-[#19DB8A]" onClick={() => setRetryKey(k => k + 1)}>Chargement impossible • Réessayer</button>}
-            {!loadingReportages && !loadError && filteredReportages.length === 0 && (
-              <p className="text-white/30 text-xs">Aucun reportage trouvé pour ce filtre.</p>
-            )}
-            <div className="space-y-4">
-              {filteredReportages.map((r) => {
-                const isLiked = likedReportages.has(r.id);
-                const isFollowingMedia = Boolean(r.reporterId && followingMedia.has(r.reporterId));
-                const canFollow = Boolean(r.reporterId && r.reporterId !== currentUserId);
-
-                return (
-                <div
-                  key={r.id}
-                  className="bg-[#0A0A0A] border border-white/5 rounded-3xl overflow-hidden shadow-md group active:scale-95 transition-transform cursor-pointer"
-                  onClick={() => navigate(`/explorer/reportage/${r.id}`, { state: { reportage: r } })}
-                >
-                  <div className="relative min-h-44">
-                    {r.mediaType === 'video' && r.videoUrl ? (
-                      <video
-                        src={r.videoUrl}
-                        className="h-48 w-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
-                        muted
-                        loop
-                        playsInline
-                        preload="metadata"
-                      />
-                    ) : r.imageUrl ? (
-                      <img
-                        src={r.imageUrl}
-                        className="h-48 w-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
-                      />
-                    ) : (
-                      <div className="min-h-44 w-full bg-gradient-to-br from-[#122116] via-[#0A0A0A] to-[#2A1A10] p-5">
-                        <FileText size={22} className="text-[#19DB8A]" />
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
-                    <div className="absolute top-3 left-3 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10 text-[10px] font-bold uppercase tracking-widest text-[#19DB8A]">
-                      {r.kind === 'article' ? 'Article' : 'Reportage'}
-                    </div>
-                    {r.mediaType === 'video' && (
-                      <div className="absolute right-3 top-3 rounded-full bg-black/65 p-2 text-white">
-                        <PlayCircle size={18} />
-                      </div>
-                    )}
-                    <div className="absolute bottom-3 left-3 right-3">
-                      <h3 className="text-sm font-semibold text-white line-clamp-2">{r.title}</h3>
-                      <p className="text-white/50 text-[10px] mt-1">
-                        Par {r.reporter} • {r.date}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="space-y-3 p-4">
-                    {r.detail && <p className="line-clamp-2 text-xs leading-relaxed text-white/55">{r.detail}</p>}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={(event) => handleLikeReportage(event, r)}
-                          className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold transition ${
-                            isLiked ? 'bg-[#19DB8A]/18 text-[#19DB8A]' : 'bg-white/[0.08] text-white/65'
-                          }`}
-                        >
-                          <Heart size={15} className={isLiked ? 'fill-current' : ''} />
-                          {r.likes}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(event) => handleShareReportage(event, r)}
-                          className="flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-xs font-bold text-white/65"
-                        >
-                          <Share2 size={15} />
-                          {r.shares}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            navigate(`/explorer/reportage/${r.id}`, { state: { reportage: r } });
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-white/[0.08] px-3 py-2 text-xs font-bold text-white/65"
-                        >
-                          <MessageCircle size={15} />
-                          {r.comments || 0}
-                        </button>
-                      </div>
-                      {canFollow && (
-                        <button
-                          type="button"
-                          onClick={(event) => handleFollowMedia(event, r)}
-                          className={`flex items-center gap-1.5 rounded-full px-3 py-2 text-[11px] font-black uppercase tracking-tight ${
-                            isFollowingMedia
-                              ? 'bg-[#19DB8A] text-black'
-                              : 'bg-white/10 text-white'
-                          }`}
-                        >
-                          {isFollowingMedia ? <Check size={14} /> : <UserPlus size={14} />}
-                          {isFollowingMedia ? 'Suivi' : 'Suivre'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-              })}
-            </div>
-          </div>
-
-          {/* SECTION ARTICLES / NEWS (désactivée – on affiche uniquement les vrais reportages Firestore) */}
-        </div>
-      )}
+      }
     </div>
   );
 };

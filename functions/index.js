@@ -383,3 +383,6 @@ exports.completeWithdrawal = functions
 // Matchs et pronostics : logique serveur dans matches.js
 Object.assign(exports, require("./matches"));
 Object.assign(exports, require("./privacy"));
+
+// Compliance V2: isolated, activation gates, no deletion worker trigger.
+Object.assign(exports, require("./releaseCompliance"));

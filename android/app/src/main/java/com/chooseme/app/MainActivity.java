@@ -7,6 +7,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ChooseMeGoogleAuthPlugin.class);
+        registerPlugin(ChooseMePermissionsPlugin.class);
+        registerPlugin(ChooseMeLocalMusicPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

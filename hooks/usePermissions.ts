@@ -1,13 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { permissionService, PermissionType } from '../services/permissionService';
-
-interface PermissionRequest {
-  title: string;
-  description: string;
-  icon: string;
-  onAllow: () => Promise<void>;
-  onDeny: () => void;
-}
+import { permissionService, PermissionType, PermissionRequest } from '../services/permissionService';
 
 export const usePermissions = () => {
   const [currentPermission, setCurrentPermission] = useState<PermissionRequest | null>(null);
@@ -21,8 +13,14 @@ export const usePermissions = () => {
       setIsModalOpen(true);
     };
 
+    const refresh=()=>{if(document.visibilityState!=='hidden')void permissionService.refreshPermissions();};
+    const dismiss=()=>{setIsModalOpen(false);setCurrentPermission(null);};
+    window.addEventListener('permissionDismiss',dismiss);
     window.addEventListener('permissionRequest', handlePermissionRequest);
-    return () => window.removeEventListener('permissionRequest', handlePermissionRequest);
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',refresh);
+    refresh(); // status inspection only; no requests
+    return () => {window.removeEventListener('permissionRequest',handlePermissionRequest);window.removeEventListener('permissionDismiss',dismiss);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
   }, []);
 
   const handleAllow = useCallback(async () => {
@@ -54,6 +52,7 @@ export const usePermissions = () => {
   return {
     isModalOpen,
     currentPermission,
+    dismissPermissionRequest: useCallback(() => permissionService.dismissBlocked(), []),
     handleAllow,
     handleDeny,
     requestCamera,

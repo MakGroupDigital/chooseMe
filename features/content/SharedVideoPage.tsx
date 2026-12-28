@@ -201,7 +201,7 @@ const SharedVideoPage: React.FC = () => {
       <div className="pt-16 pb-20">
         <div className="max-w-2xl mx-auto">
           {/* Video Player */}
-          <div className="aspect-[9/16] bg-black rounded-3xl overflow-hidden shadow-2xl">
+          <div data-theme-surface="media" className="aspect-[9/16] bg-black rounded-3xl overflow-hidden shadow-2xl">
             {video.type === 'photo' ? <img src={video.videoUrl} alt={video.caption || 'Publication'} className="w-full h-full object-contain" /> : <CustomVideoPlayer
               src={video.videoUrl}
               poster={video.thumbnailUrl}

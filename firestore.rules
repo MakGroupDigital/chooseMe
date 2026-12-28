@@ -266,6 +266,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(request.auth.uid);
     }
 
+    // Public OpenLigaDB projection: exact document reads, server-only writes.
+    match /publicFixtures/{league} {
+      allow get: if league in ['bl1','pl','ucl','uel2026'];
+      allow list, create, update, delete: if false;
+    }
+    match /publicFixtureLeases/{league} {
+      allow read, write: if false;
+    }
+
     match /matches/{id} {
       allow read: if true;
       allow write: if isAdmin();

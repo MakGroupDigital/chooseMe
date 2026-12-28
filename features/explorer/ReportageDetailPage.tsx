@@ -309,7 +309,7 @@ const ReportageDetailPage: React.FC = () => {
 
       {/* Media */}
       <div className="px-4">
-        <div className="relative rounded-3xl overflow-hidden border border-white/10 bg-black shadow-xl">
+        <div data-theme-surface="media" className="relative rounded-3xl overflow-hidden border border-white/10 bg-black shadow-xl">
           {item.mediaType === 'video' && item.videoUrl ? (
             <video
               src={item.videoUrl}

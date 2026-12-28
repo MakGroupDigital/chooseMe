@@ -1,4 +1,4 @@
-import { browserLocalPersistence, GoogleAuthProvider, setPersistence, signInWithCredential, signInWithPopup, type UserCredential } from 'firebase/auth';
+import { GoogleAuthProvider, signInWithCredential, signInWithPopup, type UserCredential } from 'firebase/auth';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { getFirebaseAuth } from './firebase';
 
@@ -27,7 +27,7 @@ export function createGoogleProvider() {
 export async function startGoogleAuth(mode: GoogleAuthMode = 'login'): Promise<UserCredential> {
   sessionStorage.setItem('chooseMe.googleAuthMode', mode);
   const auth = getFirebaseAuth();
-  await setPersistence(auth, browserLocalPersistence);
+  await auth.authStateReady();
   if (Capacitor.getPlatform() === 'android' && Capacitor.isNativePlatform()) {
     if (!Capacitor.isPluginAvailable('ChooseMeGoogleAuth')) {
       throw authError('auth/operation-not-supported-in-this-environment', 'Connexion Google Android non configurée.');

@@ -1,5 +1,9 @@
+import { useOriginalAudioMonitor } from '../../hooks/useOriginalAudioMonitor';
+import { assertLocalVideoCaptureReady, constructLocalVideoRecorder, startLocalVideoRecorder, stopLocalVideoRecorder, cancelLocalVideoRecorder, makeLocalRecordedBlob, validateLocalRecordedBlob, readValidatedLocalVideoInfo } from '../../services/localVideoRecorder';
+import { readFiniteMediaDuration } from '../../utils/mediaDuration';
+import { useVisualViewportStyle } from '../../hooks/useVisualViewportStyle';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   X,
   FlipHorizontal,
@@ -20,13 +24,26 @@ import {
   Play,
   Pause,
   Maximize2,
-  Minimize2
+  Minimize2,
+  Camera,
+  ChevronLeft,
+  Image as GalleryIcon,
+  ArrowRight,
+  RotateCcw,
+  Music2
 } from 'lucide-react';
 import { UserType } from '../../types';
+import '../../styles/create-studio.css';
+import LocalSoundPanel from '../../components/LocalSoundPanel';
+import { useLocalSound, type LocalSoundDraft } from '../../hooks/useLocalSound';
 import { permissionService } from '../../services/permissionService';
 
 const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   const navigate = useNavigate();
+  const viewport = useVisualViewportStyle();
+  const location = useLocation();
+  const draft = location.state as { restoreDraft?: boolean; videoBlob?: Blob; draftTitle?: string; draftDescription?: string; soundDraft?: LocalSoundDraft } | null;
+  const restoredBlob = draft?.restoreDraft && draft.videoBlob instanceof Blob && draft.videoBlob.size > 0 ? draft.videoBlob : null;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -36,8 +53,15 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
+  const validateClipRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const onHidden=()=>{if(document.hidden&&validateClipRef.current){validateClipRef.current.abort();validateClipRef.current=null;setFinalizing(false);setRecordingError('La préparation vidéo a été interrompue. Réessayez.');}};
+    document.addEventListener('visibilitychange',onHidden);
+    return()=>{document.removeEventListener('visibilitychange',onHidden);validateClipRef.current?.abort();cancelLocalVideoRecorder(mediaRecorderRef.current);};
+  }, []);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
-  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(() => restoredBlob);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [recordingTime, setRecordingTime] = useState(0);
   const [audioEnabled, setAudioEnabled] = useState(true);
@@ -60,8 +84,15 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   const [recordingError, setRecordingError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [hdMode, setHdMode] = useState(true);
+  const sound = useLocalSound(draft?.restoreDraft ? draft.soundDraft : null);
+  const [showSound, setShowSound] = useState(false);
+  const originalMonitor = useOriginalAudioMonitor(recordedBlob,recordedUrl,previewVideoRef,sound.ready,sound.volumeOriginal);
+
 
   const stopTimeoutRef = useRef<number | null>(null);
+  const captureGenerationRef = useRef(0);
+  const activeStreamRef = useRef<MediaStream | null>(null);
+  const captureMountedRef = useRef(true);
   const effectOptions: Array<{ id: 'none' | 'warm' | 'cold' | 'bw' | 'cinematic'; label: string }> = [
     { id: 'none', label: 'Normal' },
     { id: 'warm', label: 'Warm' },
@@ -71,11 +102,10 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   ];
 
   const clearActiveStream = useCallback((activeStream?: MediaStream | null) => {
-    const streamToClear = activeStream ?? stream;
-    if (streamToClear) {
-      streamToClear.getTracks().forEach((t) => t.stop());
-    }
-  }, [stream]);
+    const streamToClear = activeStream ?? activeStreamRef.current;
+    streamToClear?.getTracks().forEach(t=>t.stop());
+    if(streamToClear===activeStreamRef.current)activeStreamRef.current=null;
+  }, []);
 
   const cancelTimers = useCallback(() => {
     if (stopTimeoutRef.current !== null) {
@@ -87,6 +117,18 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
       animationFrameRef.current = null;
     }
   }, []);
+
+  // Back from publication restores the in-memory clip, never a persisted or remote URL.
+  useEffect(() => {
+    if (!restoredBlob) return;
+    const url = URL.createObjectURL(restoredBlob);
+    setRecordedUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [restoredBlob]);
+
+  useEffect(() => {
+    if (recordedUrl) return () => URL.revokeObjectURL(recordedUrl);
+  }, [recordedUrl]);
 
   // Timer affichage enregistrement
   useEffect(() => {
@@ -101,29 +143,40 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
     return () => clearInterval(interval);
   }, [recording]);
 
-  // Démarrer/recharger la caméra automatiquement
   useEffect(() => {
-    startCamera();
+    captureMountedRef.current=true;
+    return ()=>{captureMountedRef.current=false;captureGenerationRef.current++;clearActiveStream();cancelTimers();};
+  },[clearActiveStream,cancelTimers]);
+  // Reopen preview only with current grants; first-time or revoked access
+  // requires an explicit camera button action.
+  useEffect(() => {
+    let active=true;
+    if(!recordedUrl&&!recordedBlob)void Promise.all([permissionService.canAutomaticallyPreview('camera'),permissionService.canAutomaticallyPreview('microphone')]).then(([camera,mic])=>{
+      if(active&&camera&&mic)void startCamera(false);
+    });
     return () => {
+      active=false;captureGenerationRef.current++;
       cancelTimers();
       clearActiveStream();
-      if (recordedUrl) {
-        URL.revokeObjectURL(recordedUrl);
-      }
     };
   }, [cameraFacing, hdMode]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (explicit=true) => {
+    const generation=++captureGenerationRef.current;
     try {
-      clearActiveStream();
+      clearActiveStream();setStream(null);
+      if(!explicit&&(!await permissionService.canAutomaticallyPreview('camera')||!await permissionService.canAutomaticallyPreview('microphone')))return;
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
 
-      const cameraGranted = await permissionService.requestCamera();
+      const cameraGranted = explicit?await permissionService.requestCamera():true;
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
       if (!cameraGranted) {
         alert('Permission caméra refusée. Impossible de filmer.');
         return;
       }
 
-      const micGranted = await permissionService.requestMicrophone();
+      const micGranted = explicit?await permissionService.requestMicrophone():(await permissionService.canAutomaticallyPreview('microphone'));
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
       
       // Essayer avec les contraintes HD/4K, sinon fallback à des contraintes plus flexibles
       let newStream;
@@ -147,6 +200,8 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
           audio: micGranted
         });
       } catch (constraintError) {
+        if(!['OverconstrainedError','ConstraintNotSatisfiedError'].includes(String((constraintError as {name?:string})?.name)))throw constraintError;
+        if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
         console.warn('Contraintes strictes échouées, essai avec contraintes flexibles:', constraintError);
         
         // Fallback: contraintes plus flexibles
@@ -160,6 +215,8 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
         });
       }
 
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current){newStream.getTracks().forEach(t=>t.stop());return;}
+      activeStreamRef.current=newStream;
       newStream.getAudioTracks().forEach((track) => {
         track.enabled = audioEnabled;
       });
@@ -175,7 +232,9 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
         videoRef.current.play().catch(() => {});
       }
     } catch (e) {
+      await permissionService.noteCaptureFailure(['camera','microphone'],e);
       console.error('Erreur caméra:', e);
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
       alert("Impossible d'accéder à la caméra. Vérifiez les permissions.");
     }
   }, [audioEnabled, cameraFacing, clearActiveStream, hdMode]);
@@ -225,68 +284,55 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   };
 
   const beginRecording = async () => {
-    if (!stream || !videoRef.current) return;
-
-    chunksRef.current = [];
+    if (!stream || !videoRef.current || recording || finalizing || mediaRecorderRef.current) return;
+    const generation=captureGenerationRef.current;
+    const owned = () => captureMountedRef.current && generation === captureGenerationRef.current;
     setRecordingError('');
-
-    const videoBitsPerSecond = hdMode ? 4000000 : 2500000;
-    const mimeType = getBestMimeType();
-    const recordableTracks = [
-      ...stream.getVideoTracks(),
-      ...stream.getAudioTracks().filter((track) => track.enabled)
-    ];
-    const recordingStream = new MediaStream(recordableTracks);
-
-    const recorder = new MediaRecorder(recordingStream, mimeType ? {
-      mimeType,
-      videoBitsPerSecond
-    } : {
-      videoBitsPerSecond
-    });
-
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        chunksRef.current.push(e.data);
+    const chunks: Blob[] = []; chunksRef.current = chunks;
+    let recorder: MediaRecorder;
+    try {
+      assertLocalVideoCaptureReady(stream,videoRef.current);
+      const recordable = new MediaStream([...stream.getVideoTracks(),...stream.getAudioTracks().filter(track=>track.enabled)]);
+      recorder = constructLocalVideoRecorder(recordable,{videoBitsPerSecond:hdMode ? 4000000 : 2500000});
+    } catch (e) { setRecordingError(e instanceof Error ? e.message : 'Caméra ou format vidéo indisponible. Réessayez.'); return; }
+    recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+    recorder.onstop = async () => {
+      if (!owned()) { stream.getTracks().forEach(t=>t.stop()); return; }
+      setRecording(false); setFinalizing(true); cancelTimers();
+      // Final data arrived. Release obsolete camera stream before opening decoder, especially WebKit.
+      clearActiveStream(stream); setStream(null);
+      if(videoRef.current?.srcObject)videoRef.current.srcObject=null;
+      const controller=new AbortController(); validateClipRef.current?.abort();validateClipRef.current=controller;
+      try {
+        const blob=await validateLocalRecordedBlob(makeLocalRecordedBlob(recorder,chunks),controller.signal);
+        if(!owned()||controller.signal.aborted)return;
+        clearActiveStream(stream); setStream(null);
+        const url=URL.createObjectURL(blob); setRecordedBlob(blob); setRecordedUrl(url); setRecordingError('');
+        const info = readValidatedLocalVideoInfo(blob);
+        if (info?.duration && Number.isFinite(info.duration)) setPreviewDuration(info.duration);
+      } catch(e) {
+        if(owned()&&!controller.signal.aborted){ clearActiveStream(stream); setStream(null); setRecordingError(e instanceof Error?e.message:'Vidéo illisible. Recommencez ou importez une vidéo.'); }
+      } finally {
+        if(validateClipRef.current===controller)validateClipRef.current=null;
+        if(mediaRecorderRef.current===recorder)mediaRecorderRef.current=null;
+        if(owned())setFinalizing(false);
       }
     };
-
-    recorder.onstop = () => {
-      const resolvedType = recorder.mimeType || mimeType || 'video/webm';
-      const blob = new Blob(chunksRef.current, { type: resolvedType });
-      if (!blob.size) {
-        setRecordingError("La vidéo enregistrée est vide. Recommencez l'enregistrement.");
-        setRecordedBlob(null);
-        setRecordedUrl(null);
-        cancelTimers();
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      setRecordingError('');
-      setRecordedBlob(blob);
-      setRecordedUrl(url);
-      cancelTimers();
-
-      clearActiveStream(stream);
-      setStream(null);
+    recorder.onerror=()=>{
+      cancelLocalVideoRecorder(recorder); if(mediaRecorderRef.current===recorder)mediaRecorderRef.current=null;
+      if(owned()){ clearActiveStream(stream); setStream(null); cancelTimers(); setRecording(false);setFinalizing(false);setRecordingError('La capture a échoué. Réessayez ou importez une vidéo.'); }
     };
+    try {
+      startLocalVideoRecorder(recorder);mediaRecorderRef.current=recorder;setRecording(true);if(sound.ready)void sound.playSegment(0);setRecordingTime(0);
 
-    recorder.start(250);
-    mediaRecorderRef.current = recorder;
-    setRecording(true);
-    setRecordingTime(0);
-
-    // Tiktok-like: vitesse impacte le temps réel de capture.
-    const realDurationLimit = Math.max(3, Math.floor(maxDuration / speed));
-    stopTimeoutRef.current = window.setTimeout(() => {
-      if (mediaRecorderRef.current?.state === 'recording') {
-        stopRecording();
-      }
-    }, realDurationLimit * 1000);
+      const realDurationLimit = Math.max(3, Math.floor(maxDuration / speed));
+      stopTimeoutRef.current = window.setTimeout(() => { if (mediaRecorderRef.current?.state === 'recording') stopRecording(); }, realDurationLimit * 1000);
+    } catch(e) {cancelLocalVideoRecorder(recorder);mediaRecorderRef.current=null;setRecordingError(e instanceof Error?e.message:'Impossible de démarrer la capture.');}
   };
 
   const startRecording = async () => {
-    if (!stream || recording || countdownLeft !== null) return;
+    if (recording || finalizing || countdownLeft !== null || mediaRecorderRef.current) return;
+    if(!stream){void startCamera();return;}
     setRecordingError('');
 
     if (countdown > 0) {
@@ -310,33 +356,34 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   }, [countdownLeft]);
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.requestData();
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-      mediaRecorderRef.current = null;
-      cancelTimers();
-    }
+    const recorder=mediaRecorderRef.current;
+    if(!recorder||recorder.state!=='recording')return;
+    setFinalizing(true);setRecording(false);cancelTimers();
+    try{stopLocalVideoRecorder(recorder);}catch(e){cancelLocalVideoRecorder(recorder);mediaRecorderRef.current=null;setFinalizing(false);setRecordingError(e instanceof Error?e.message:'Impossible de finaliser la vidéo.');}
   };
 
   const goToDescriptionPage = () => {
-    if (recordedBlob) {
+    if (recordedBlob && (!sound.hasSelection || sound.ready)) {
+      sound.stopPreview();
       navigate('/video-description', {
         state: {
           videoBlob: recordedBlob,
-          userType: userType
+          userType: userType,
+          draftTitle: recordedBlob === restoredBlob ? draft?.draftTitle : undefined,
+          draftDescription: recordedBlob === restoredBlob ? draft?.draftDescription : undefined,
+          soundDraft: sound.ready ? sound.draft : undefined
         }
       });
     }
   };
 
   const switchCamera = async () => {
-    if (recording) return;
+    if (recording || finalizing) return;
     setCameraFacing((prev) => (prev === 'user' ? 'environment' : 'user'));
   };
 
   const toggleHdMode = () => {
-    if (recording) return;
+    if (recording || finalizing) return;
     setHdMode((prev) => !prev);
   };
 
@@ -361,7 +408,8 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
       return;
     }
 
-    // Arrêter la caméra si active
+    // Arrêter la caméra si active et invalider toute demande en cours.
+    captureGenerationRef.current++;
     if (stream) {
       clearActiveStream(stream);
       setStream(null);
@@ -406,7 +454,7 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   };
 
   const formatPlayerTime = (seconds: number) => {
-    if (!Number.isFinite(seconds)) return '0:00';
+    if (!Number.isFinite(seconds)) return '--:--';
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
@@ -490,9 +538,13 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
     const timeoutId = window.setTimeout(() => {
       const video = previewVideoRef.current;
       if (!video) return;
+      // A running camera element can retain a stopped srcObject in WebKit/Chromium.
+      // Recorded blob preview must use a clean media element and URL source.
+      if (video.srcObject) video.srcObject = null;
       video.currentTime = 0;
-      video.muted = true;
+      video.muted = sound.hasSelection ? sound.volumeOriginal === 0 : true;
       video.load();
+      if (sound.hasSelection) { video.pause(); setPreviewPlaying(false); return; }
       video.play()
         .then(() => setPreviewPlaying(true))
         .catch(() => setPreviewPlaying(false));
@@ -501,444 +553,124 @@ const CreateContentPage: React.FC<{ userType: UserType }> = ({ userType }) => {
     return () => window.clearTimeout(timeoutId);
   }, [recordedUrl]);
 
+  const openSound = () => {
+    if (recording || finalizing) return;
+    previewVideoRef.current?.pause(); sound.stopPreview(); setShowSettings(false); setShowSound(true);
+  };
+  // Monitor only during an actual recording, after the existing shutter gesture.
+  // The original microphone track and permissions are never modified by this monitor.
+  useEffect(() => {
+    if (recording) { setShowSound(false); }
+    else sound.stopPreview();
+    return () => sound.stopPreview();
+  }, [recording]);
+  useEffect(() => {
+    const video = previewVideoRef.current;
+    if (!video || !sound.hasSelection) return;
+    if(originalMonitor.helper.current)return; try { video.volume = sound.volumeOriginal; video.muted = sound.volumeOriginal === 0; } catch { /* Final mix gain still applies on export. */ }
+  }, [recordedUrl, sound.hasSelection, sound.volumeOriginal]);
+  const togglePreviewWithSound = async () => {
+    if (!sound.hasSelection) { togglePreviewPlay(); return; }
+    const video = previewVideoRef.current;
+    if (!video) return;
+    if (!video.paused) { if(originalMonitor.helper.current)originalMonitor.helper.current.pause();else video.pause(); sound.stopPreview(); return; }
+    if (video.ended) video.currentTime = 0;
+    if(originalMonitor.status==='preparing')return;
+    const original=originalMonitor.helper.current;
+    if(!original)try { video.volume = sound.volumeOriginal; video.muted = sound.volumeOriginal === 0; } catch {}
+    if (sound.ready) void sound.playSegment(video.currentTime);
+    try { if(original)await original.play(sound.volumeOriginal);else await video.play(); } catch { sound.stopPreview(); }
+  };
+  const seekPreviewWithSound = (event: React.ChangeEvent<HTMLInputElement>) => {
+    onPreviewSeek(event);
+    if (sound.ready && previewVideoRef.current && !previewVideoRef.current.paused) void sound.playSegment(Number(event.target.value));
+  };
+
   return (
-    <div className="fixed inset-0 bg-black z-50 flex flex-col">
-      {/* Vidéo Stream - Format portrait mobile */}
-      <div className="flex-1 relative overflow-hidden bg-black flex items-center justify-center">
-        {recordedUrl ? (
-          <>
-            <video
-              ref={previewVideoRef}
-              src={recordedUrl}
-              className="absolute inset-0 h-full w-full object-cover"
-              autoPlay
-              loop
-              muted={previewMuted}
-              playsInline
-              preload="auto"
-              onClick={togglePreviewPlay}
-              onLoadedMetadata={(e) => {
-                setPreviewDuration(e.currentTarget.duration || 0);
-              }}
-              onTimeUpdate={(e) => setPreviewCurrentTime(e.currentTarget.currentTime)}
-              onPlay={() => setPreviewPlaying(true)}
-              onPause={() => setPreviewPlaying(false)}
-            />
-            {!previewPlaying && (
-              <button
-                type="button"
-                onClick={togglePreviewPlay}
-                className="absolute left-1/2 top-1/2 z-30 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-black shadow-2xl"
-                aria-label="Lire la vidéo enregistrée"
-              >
-                <Play size={28} fill="currentColor" />
-              </button>
-            )}
-            <div className="absolute left-3 right-3 bottom-28 z-30">
-              <div className="bg-black/60 border border-white/15 backdrop-blur-lg rounded-2xl px-3 py-2.5">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={togglePreviewPlay}
-                    className="w-9 h-9 rounded-full bg-[#19DB8A] text-black flex items-center justify-center"
-                  >
-                    {previewPlaying ? <Pause size={18} /> : <Play size={18} />}
-                  </button>
-                  <button
-                    onClick={togglePreviewMute}
-                    className="w-9 h-9 rounded-full bg-black/45 border border-[#FF8A3C]/45 text-[#FF8A3C] flex items-center justify-center"
-                  >
-                    {previewMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-                  </button>
-                  <button
-                    onClick={togglePreviewFullscreen}
-                    className="w-9 h-9 rounded-full bg-black/45 border border-white/20 text-white flex items-center justify-center"
-                  >
-                    {isFullscreenPreview ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                  </button>
-                  <div className="ml-auto text-[11px] font-bold text-white/85 tabular-nums">
-                    {formatPlayerTime(previewCurrentTime)} / {formatPlayerTime(previewDuration)}
-                  </div>
+    <div className="cm-studio" ref={viewport.ref} style={viewport.style} data-cm-compact={viewport.compact} data-cm-short={viewport.short} data-cm-mobile={viewport.mobile} data-cm-stage={recordedUrl ? 'preview' : 'capture'}>
+      <header className="cm-studio-top">
+        <button type="button" className="cm-studio-icon" aria-label="Retour" onClick={() => navigate(-1)}><ChevronLeft size={24} /></button>
+        <div className="cm-studio-top-copy">
+          <h1>{recordedUrl ? 'Aperçu de la vidéo' : 'Créer une vidéo'}</h1>
+          <p>{recordedUrl ? 'Étape 2 sur 3 · Vérifier' : 'Étape 1 sur 3 · Capturer ou importer'}</p>
+          <button type="button" className="cm-studio-sound-top" aria-label="Ajouter un son" disabled={recording || finalizing} onClick={openSound}><Music2 size={14}/><span>{sound.clip ? sound.clip.name : sound.hasSelection ? 'Son à préparer' : 'Ajouter un son'}</span></button>
+        </div>
+        {!recordedUrl ? <button type="button" className="cm-studio-icon" aria-label="Réglages de capture" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><SlidersHorizontal size={21} /></button> : <span />}
+      </header>
+      <div className="cm-studio-frame-area">
+        <section data-theme-surface="media" aria-label={recordedUrl ? 'Aperçu vidéo' : 'Aperçu caméra'} className={`cm-studio-frame ${recordedUrl ? 'is-preview' : ''}`}>
+          {recordedUrl ? (
+            <>
+              <video key="recorded-preview" ref={previewVideoRef} src={recordedUrl} autoPlay={!sound.hasSelection} loop={!sound.hasSelection} muted={sound.hasSelection ? originalMonitor.status==='ready' || sound.volumeOriginal === 0 : previewMuted} playsInline preload="auto" onClick={() => void togglePreviewWithSound()}
+                onLoadedMetadata={e => { const duration=readFiniteMediaDuration(e.currentTarget); if(duration!==null)setPreviewDuration(duration); }} onDurationChange={e => { const duration=readFiniteMediaDuration(e.currentTarget); if(duration!==null)setPreviewDuration(duration); }} onProgress={e => { const duration = readFiniteMediaDuration(e.currentTarget); if(duration !== null) setPreviewDuration(duration); }} onTimeUpdate={e => { setPreviewCurrentTime(e.currentTarget.currentTime); const duration=readFiniteMediaDuration(e.currentTarget); if(duration !== null)setPreviewDuration(duration); }} onError={() => setRecordingError('La lecture de cet aperçu est indisponible sur cet appareil. Le fichier reste conservé.') }
+                onPlay={() => setPreviewPlaying(true)} onPause={() => { setPreviewPlaying(false); sound.stopPreview(); }} onEnded={() => { setPreviewPlaying(false); sound.stopPreview(); }} />
+              {!previewPlaying && <button type="button" onClick={() => void togglePreviewWithSound()} className="absolute left-1/2 top-1/2 z-30 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-black shadow-2xl" disabled={originalMonitor.status==='preparing'} aria-label="Lire la vidéo enregistrée"><Play size={28} fill="currentColor" /></button>}
+              <div className="cm-studio-preview-bar">
+                <div className="cm-studio-preview-row">
+                  <button type="button" onClick={() => void togglePreviewWithSound()} disabled={originalMonitor.status==='preparing'} aria-label={previewPlaying ? 'Mettre en pause' : 'Lire'}>{previewPlaying ? <Pause size={18} /> : <Play size={18} />}</button>
+                  <button type="button" onClick={sound.hasSelection ? sound.toggleOriginal : togglePreviewMute} aria-label={(sound.hasSelection ? sound.volumeOriginal === 0 : previewMuted) ? 'Activer le son original' : 'Couper le son original'}>{(sound.hasSelection ? sound.volumeOriginal === 0 : previewMuted) ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
+                  <button type="button" onClick={togglePreviewFullscreen} aria-label="Plein écran">{isFullscreenPreview ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button>
+                  <small>{formatPlayerTime(previewCurrentTime)} / {previewDuration > 0 ? formatPlayerTime(previewDuration) : '--:--'}</small>
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(0, previewDuration)}
-                  step={0.1}
-                  value={Math.min(previewCurrentTime, previewDuration || 0)}
-                  onChange={onPreviewSeek}
-                  className="mt-2 w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-[#19DB8A] bg-white/20"
-                />
+                <input type="range" aria-label="Position de lecture" min={0} max={Math.max(0, previewDuration)} disabled={previewDuration<=0} step={0.1} value={Math.min(previewCurrentTime, previewDuration || 0)} onChange={seekPreviewWithSound} className="cm-studio-range" />
               </div>
+            </>
+          ) : (
+            <>
+              <video key="camera-preview" ref={videoRef} autoPlay muted playsInline style={{ transform: `${cameraFacing === 'user' ? 'scaleX(-1)' : ''} scale(${zoom})`.trim(), filter: getComposedFilter() }} />
+              {!stream && <div className="cm-studio-empty"><span className="cm-studio-empty-icon"><Camera size={30} strokeWidth={1.6} /></span><strong>Aperçu caméra</strong><p>Autorisez la caméra pour filmer, ou importez une vidéo depuis votre galerie.</p></div>}
+              {stream && <div className="cm-studio-shade" />}
+              <div className={`cm-studio-status ${recording ? 'is-recording' : ''}`}>
+                {recording || stream ? <span className="cm-studio-status-dot" /> : <Camera size={13} />}
+                {finalizing ? 'Préparation vidéo…' : recording ? formatTime(recordingTime) : stream ? 'Caméra prête' : 'Vidéo' }
+              </div>
+              <aside className="cm-studio-rail" aria-label="Outils rapides">
+                <button type="button" className="cm-studio-tool" aria-label="Qualité vidéo" aria-pressed={hdMode} onClick={toggleHdMode}><span className="cm-studio-tool-icon">{hdMode ? '4K' : 'HD'}</span><span>Qualité</span></button>
+                <button type="button" className="cm-studio-tool" aria-label="Retouche" aria-pressed={beautyMode} onClick={() => setBeautyMode(prev => !prev)}><span className="cm-studio-tool-icon"><Aperture size={20} /></span><span>Retouche</span></button>
+                <button type="button" className="cm-studio-tool" aria-label="Éclairage" aria-pressed={torchEnabled} onClick={toggleTorch} disabled={!torchAvailable}><span className="cm-studio-tool-icon"><Lightbulb size={20} /></span><span>Flash</span></button>
+                <button type="button" className="cm-studio-tool" aria-label="Audio" aria-pressed={audioEnabled} onClick={toggleAudio}><span className="cm-studio-tool-icon">{audioEnabled ? <Volume2 size={20} /> : <VolumeX size={20} />}</span><span>Audio</span></button>
+                <button type="button" className="cm-studio-tool" aria-label="Effets et réglages" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}><span className="cm-studio-tool-icon"><Palette size={20} /></span><span>Effets</span></button>
+              </aside>
+              {!recording && stream && <div className="cm-studio-hint">{countdown > 0 ? `Départ dans ${countdown}s · ` : ''}{maxDuration}s · {speed}×</div>}
+            </>
+          )}
+          <canvas ref={canvasRef} className="hidden" />
+          {countdownLeft !== null && countdownLeft > 0 && !recording && <div className="cm-studio-countdown">{countdownLeft}</div>}
+          {recordingError && <div role="alert" className="cm-studio-error">{recordingError}</div>}
+          {showSettings && !recordedUrl && (
+            <section className="cm-studio-sheet" aria-label="Réglages de capture">
+              <header className="cm-studio-sheet-header"><h2>Personnaliser la capture</h2><button type="button" aria-label="Fermer les réglages" onClick={() => setShowSettings(false)}><X size={20} /></button></header>
+              <div className="cm-studio-sheet-scroll">
+                <div className="cm-studio-setting"><h3 className="cm-studio-setting-title"><Palette size={16} /> Effets</h3><div className="cm-studio-choice-grid">
+                  {effectOptions.map(effect => <button type="button" key={effect.id} className="cm-studio-choice cm-studio-effect" aria-pressed={liveEffect === effect.id} onClick={() => setLiveEffect(effect.id)}><span className={`w-3.5 h-3.5 rounded-full ${getEffectPreviewClass(effect.id)}`} />{effect.label}</button>)}
+                </div></div>
+                <div className="cm-studio-setting"><h3 className="cm-studio-setting-title"><Tv size={16} /> Qualité vidéo</h3><div className="cm-studio-choice-grid"><button type="button" className="cm-studio-choice" aria-pressed={!hdMode} onClick={() => { if (hdMode) toggleHdMode(); }}>HD</button><button type="button" className="cm-studio-choice" aria-pressed={hdMode} onClick={() => { if (!hdMode) toggleHdMode(); }}>4K</button></div></div>
+                <div className="cm-studio-setting"><h3 className="cm-studio-setting-title"><Volume2 size={16} /> Audio</h3><div className="cm-studio-choice-grid"><button type="button" className="cm-studio-choice" aria-pressed={!audioEnabled} onClick={() => { if (audioEnabled) toggleAudio(); }}>Muet</button><button type="button" className="cm-studio-choice" aria-pressed={audioEnabled} onClick={() => { if (!audioEnabled) toggleAudio(); }}>Activé</button></div></div>
+                <div className="cm-studio-setting"><h3 className="cm-studio-setting-title"><Gauge size={16} /> Vitesse</h3><div className="cm-studio-choice-grid">{[0.5,1,2].map(item => <button type="button" key={item} className="cm-studio-choice" aria-pressed={speed === item} onClick={() => setSpeed(item)}>{item}×</button>)}</div></div>
+                <div className="cm-studio-setting"><h3 className="cm-studio-setting-title"><Timer size={16} /> Retardateur</h3><div className="cm-studio-choice-grid">{[0,3,10].map(item => <button type="button" key={item} className="cm-studio-choice" aria-pressed={countdown === item} onClick={() => setCountdown(item)}>{item === 0 ? 'Sans' : `${item}s`}</button>)}</div></div>
+                <div className="cm-studio-setting"><label className="cm-studio-setting-title" htmlFor="studio-brightness"><Sun size={16} /> Luminosité</label><input id="studio-brightness" type="range" min="50" max="150" value={brightness} onChange={e => setBrightness(Number(e.target.value))} className="cm-studio-range"/><output className="cm-studio-value">{brightness}%</output></div>
+                <div className="cm-studio-setting"><label className="cm-studio-setting-title" htmlFor="studio-zoom"><ScanLine size={16} /> Zoom</label><input id="studio-zoom" type="range" min="1" max="2" step="0.1" value={zoom} onChange={e => setZoom(Number(e.target.value))} className="cm-studio-range"/><output className="cm-studio-value">{zoom.toFixed(1)}×</output></div>
+              </div>
+            </section>
+          )}
+        </section>
+      </div>
+      <footer className="cm-studio-dock">
+        {!recordedUrl ? (
+          <>
+            <div className="cm-studio-duration" role="group" aria-label="Durée de capture">
+              {[15,60].map(item => <button type="button" key={item} aria-pressed={maxDuration === item} onClick={() => setMaxDuration(item)}>{item}s</button>)}
+            </div>
+            <div className="cm-studio-controls">
+              <button type="button" className="cm-studio-side" aria-label="Importer depuis la galerie" disabled={recording || finalizing} onClick={() => fileInputRef.current?.click()}><span className="cm-studio-side-icon"><GalleryIcon size={23} strokeWidth={1.8}/></span><span>Galerie</span></button>
+              <button type="button" className={`cm-studio-shutter ${recording ? 'is-recording' : ''}`} onClick={recording ? stopRecording : startRecording} disabled={finalizing || countdownLeft !== null || (!recording && sound.hasSelection && !sound.ready)} aria-label={recording ? 'Arrêter l’enregistrement' : stream ? 'Enregistrer' : 'Ouvrir la caméra'}><span className="cm-studio-shutter-ring"><span className="cm-studio-shutter-fill">{recording ? <span className="w-6 h-6 rounded-sm bg-black"/> : <Camera size={27} strokeWidth={1.9}/>}</span></span><span>{finalizing ? 'Traitement…' : recording ? 'Arrêter' : stream ? 'Filmer' : 'Caméra'}</span></button>
+              <button type="button" className="cm-studio-side" aria-label="Retourner la caméra" onClick={switchCamera}><span className="cm-studio-side-icon"><FlipHorizontal size={23} strokeWidth={1.8}/></span><span>Retourner</span></button>
             </div>
           </>
-        ) : (
-          <video
-            ref={videoRef}
-            className="absolute inset-0 h-full w-full object-cover"
-            autoPlay
-            muted
-            playsInline
-            style={{
-              transform: `${cameraFacing === 'user' ? 'scaleX(-1)' : ''} scale(${zoom})`.trim(),
-              filter: getComposedFilter()
-            }}
-          />
-        )}
-
-        {/* Canvas caché pour l'enregistrement */}
-        <canvas ref={canvasRef} className="hidden" />
-
-        {/* Gradient overlay */}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/50 pointer-events-none" />
-
-        {/* Header avec contrôles */}
-        <div className="absolute top-0 left-0 right-0 p-4 flex items-center justify-between z-10 safe-area-top">
-          <button
-            onClick={() => navigate(-1)}
-            className="w-11 h-11 rounded-full bg-black/50 backdrop-blur-md border border-[#19DB8A]/30 flex items-center justify-center text-[#19DB8A] hover:bg-black/70 transition-all"
-          >
-            <X size={24} />
-          </button>
-
-          {!recordedUrl && (
-            <div className="flex gap-2 items-center">
-              <button
-                onClick={() => setShowSettings(!showSettings)}
-                className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-[#FF8A3C]/35 flex items-center justify-center text-[#FF8A3C] hover:bg-black/70 transition-all"
-              >
-                <SlidersHorizontal size={18} />
-              </button>
-              <button
-                onClick={toggleHdMode}
-                className={`min-w-[3.4rem] h-11 px-2 rounded-full backdrop-blur-md border flex items-center justify-center text-xs font-extrabold transition-all ${
-                  hdMode
-                    ? 'bg-[#19DB8A] text-black border-[#19DB8A]'
-                    : 'bg-black/55 text-[#FF8A3C] border-[#FF8A3C]/45'
-                }`}
-              >
-                {hdMode ? '4K' : 'HD'}
-              </button>
-              <button
-                onClick={switchCamera}
-                className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-black/70 transition-all"
-              >
-                <FlipHorizontal size={20} />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {!recordedUrl && (
-          <div className="absolute right-4 top-28 z-10 flex flex-col gap-3">
-            <button
-              onClick={() => setBeautyMode((prev) => !prev)}
-              className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center transition-all ${
-                beautyMode ? 'bg-[#19DB8A] text-black border-[#19DB8A]' : 'bg-black/50 text-[#19DB8A] border-[#19DB8A]/40'
-              }`}
-            >
-              <Aperture size={18} />
-            </button>
-            <button
-              onClick={toggleTorch}
-              disabled={!torchAvailable}
-              className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center transition-all ${
-                torchEnabled ? 'bg-[#FF8A3C] text-black border-[#FF8A3C]' : 'bg-black/50 text-[#FF8A3C] border-[#FF8A3C]/35'
-              } ${!torchAvailable ? 'opacity-40 cursor-not-allowed' : ''}`}
-            >
-              <Lightbulb size={18} />
-            </button>
-            <button
-              onClick={toggleAudio}
-              className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center transition-all ${
-                audioEnabled ? 'bg-black/50 text-white border-white/20' : 'bg-red-500/80 text-white border-red-400'
-              }`}
-            >
-              {audioEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
-            </button>
-          </div>
-        )}
-
-        {!recordedUrl && (
-          <div className="absolute left-3 right-3 bottom-[12.4rem] z-20">
-            <div className="bg-black/55 backdrop-blur-lg border border-white/10 rounded-2xl p-2.5">
-              <div className="flex items-center gap-2 text-white/80 text-xs font-semibold mb-2 px-1">
-                <Palette size={14} className="text-[#FF8A3C]" />
-                Effets live
-              </div>
-              <div className="flex gap-2 overflow-x-auto custom-scrollbar">
-                {effectOptions.map((effect) => (
-                  <button
-                    key={effect.id}
-                    onClick={() => setLiveEffect(effect.id)}
-                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-all flex items-center gap-2 ${
-                      liveEffect === effect.id
-                        ? 'bg-[#19DB8A] text-black border-[#19DB8A]'
-                        : 'bg-black/35 text-white border-white/20'
-                    }`}
-                  >
-                    <span className={`w-3.5 h-3.5 rounded-full ${getEffectPreviewClass(effect.id)}`} />
-                    {effect.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Panneau de réglages */}
-        {showSettings && !recordedUrl && (
-          <div className="absolute top-20 left-4 bg-black/80 backdrop-blur-md rounded-2xl p-4 z-20 w-[19rem] border border-white/10">
-            <div className="space-y-4">
-              {/* Contrôle HD */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Tv size={18} className={hdMode ? "text-[#19DB8A]" : "text-white/50"} />
-                  <span className="text-white text-sm font-semibold">Qualité 4K / HD</span>
-                </div>
-                <button
-                  onClick={toggleHdMode}
-                  className={`w-12 h-6 rounded-full transition-all ${
-                    hdMode ? 'bg-[#19DB8A]' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                      hdMode ? 'translate-x-6' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* Indicateur de résolution */}
-              <div className="bg-white/5 rounded-lg p-2 text-center">
-                <p className="text-white/70 text-xs font-semibold">
-                  {hdMode ? '4K Ultra • 2160x3840' : 'HD Pro • 1080x1920'}
-                </p>
-              </div>
-
-              {/* Contrôle audio */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  {audioEnabled ? (
-                    <Volume2 size={18} className="text-white" />
-                  ) : (
-                    <VolumeX size={18} className="text-white/50" />
-                  )}
-                  <span className="text-white text-sm font-semibold">Audio</span>
-                </div>
-                <button
-                  onClick={toggleAudio}
-                  className={`w-12 h-6 rounded-full transition-all ${
-                    audioEnabled ? 'bg-[#19DB8A]' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                      audioEnabled ? 'translate-x-6' : 'translate-x-0.5'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* Contrôle vitesse */}
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <Gauge size={16} className="text-white/80" />
-                  <label className="text-white text-sm font-semibold">Vitesse</label>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[0.5, 1, 2].map((item) => (
-                    <button
-                      key={item}
-                      onClick={() => setSpeed(item)}
-                      className={`py-1.5 rounded-lg text-xs font-bold ${
-                        speed === item ? 'bg-[#19DB8A] text-black' : 'bg-white/10 text-white'
-                      }`}
-                    >
-                      {item}x
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Durée max */}
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <ScanLine size={16} className="text-white/80" />
-                  <label className="text-white text-sm font-semibold">Durée max</label>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {[15, 60].map((item) => (
-                    <button
-                      key={item}
-                      onClick={() => setMaxDuration(item)}
-                      className={`py-1.5 rounded-lg text-xs font-bold ${
-                        maxDuration === item ? 'bg-[#19DB8A] text-black' : 'bg-white/10 text-white'
-                      }`}
-                    >
-                      {item}s
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Compte à rebours */}
-              <div>
-                <div className="flex items-center gap-2 mb-2">
-                  <Timer size={16} className="text-white/80" />
-                  <label className="text-white text-sm font-semibold">Compte à rebours</label>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[0, 3, 10].map((item) => (
-                    <button
-                      key={item}
-                      onClick={() => setCountdown(item)}
-                      className={`py-1.5 rounded-lg text-xs font-bold ${
-                        countdown === item ? 'bg-[#19DB8A] text-black' : 'bg-white/10 text-white'
-                      }`}
-                    >
-                      {item === 0 ? 'Off' : `${item}s`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Contrôle luminosité */}
-              <div>
-                <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
-                  <Sun size={16} />
-                  Luminosité
-                </label>
-                <input
-                  type="range"
-                  min="50"
-                  max="150"
-                  value={brightness}
-                  onChange={(e) => setBrightness(Number(e.target.value))}
-                  className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer accent-[#19DB8A]"
-                />
-                <div className="text-white/60 text-xs mt-1 text-center">
-                  {brightness}%
-                </div>
-              </div>
-
-              {/* Contrôle zoom */}
-              <div>
-                <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
-                  <ScanLine size={16} />
-                  Zoom
-                </label>
-                <input
-                  type="range"
-                  min="1"
-                  max="2"
-                  step="0.1"
-                  value={zoom}
-                  onChange={(e) => setZoom(Number(e.target.value))}
-                  className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer accent-[#19DB8A]"
-                />
-                <div className="text-white/60 text-xs mt-1 text-center">
-                  {zoom.toFixed(1)}x
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {countdownLeft !== null && countdownLeft > 0 && !recording && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/35 backdrop-blur-[2px]">
-            <div className="text-[5rem] leading-none font-black text-white drop-shadow-[0_0_25px_rgba(25,219,138,0.8)]">
-              {countdownLeft}
-            </div>
-          </div>
-        )}
-
-        {/* Timer d'enregistrement */}
-        {recording && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-10">
-            <div className="bg-red-500/90 backdrop-blur-md px-4 py-2 rounded-full flex items-center gap-2 shadow-lg">
-              <div className="w-3 h-3 bg-white rounded-full animate-pulse" />
-              <span className="text-white font-bold text-sm">{formatTime(recordingTime)}</span>
-            </div>
-          </div>
-        )}
-
-        {/* Indicateur de caméra prête */}
-        {!recording && !recordedUrl && stream && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-10">
-            <div className="bg-black/60 backdrop-blur-md px-4 py-2 rounded-full">
-              <span className="text-white text-xs sm:text-sm font-semibold">
-                {countdown > 0 ? `Départ dans ${countdown}s` : 'Appuyez pour enregistrer'} • {maxDuration}s • {speed}x
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Contrôles d'enregistrement (mode caméra) */}
-      {!recordedUrl && (
-        <div className="absolute left-0 right-0 bottom-[7.4rem] z-30 px-6 pointer-events-none">
-          <div className="flex justify-center items-center gap-6 pointer-events-auto">
-            {/* Bouton Import */}
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="flex flex-col items-center gap-2 group"
-            >
-              <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#FF8A3C] to-[#19DB8A] backdrop-blur-md border-2 border-[#19DB8A]/70 flex items-center justify-center shadow-[0_10px_26px_rgba(25,219,138,0.35)] group-hover:scale-105 transition-all">
-                <Upload size={24} className="text-black" />
-              </div>
-              <span className="text-[#19DB8A] text-xs font-extrabold">Importer</span>
-            </button>
-
-            {/* Bouton Enregistrer */}
-            <button
-              onClick={recording ? stopRecording : startRecording}
-              className="relative group"
-              disabled={!stream || countdownLeft !== null}
-            >
-              {recording ? (
-                <div className="w-20 h-20 rounded-2xl bg-[#FF8A3C] shadow-[0_14px_34px_rgba(255,138,60,0.55)] flex items-center justify-center animate-pulse border-2 border-[#19DB8A]">
-                  <div className="w-8 h-8 bg-black rounded-sm" />
-                </div>
-              ) : (
-                <div className="w-20 h-20 rounded-full border-4 border-[#19DB8A] bg-black/35 backdrop-blur-md flex items-center justify-center shadow-[0_14px_36px_rgba(25,219,138,0.35)] group-hover:scale-105 transition-all">
-                  <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#19DB8A] to-[#FF8A3C] transition-all" />
-                </div>
-              )}
-            </button>
-
-            {/* Espace vide pour équilibrer */}
-            <div className="w-14" />
-          </div>
-        </div>
-      )}
-
-      {/* Contrôles après enregistrement */}
-      {recordedUrl && (
-        <div className="bg-gradient-to-t from-black via-black/95 to-transparent px-6 pt-6 pb-6 safe-area-bottom flex gap-3">
-          <button
-            onClick={retakeVideo}
-            className="flex-1 py-4 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-white font-bold hover:bg-white/20 transition-all"
-          >
-            Refaire
-          </button>
-          <button
-            onClick={goToDescriptionPage}
-            disabled={!recordedBlob}
-            className="flex-1 py-4 rounded-full bg-[#19DB8A] text-black font-bold flex items-center justify-center gap-2 hover:bg-[#19DB8A]/90 transition-all"
-          >
-            <Check size={20} />
-            Continuer
-          </button>
-        </div>
-      )}
-
-      {recordingError && (
-        <div className="absolute left-4 right-4 bottom-28 z-40 rounded-2xl border border-red-400/40 bg-red-500/15 px-4 py-3 text-sm font-semibold text-red-100 backdrop-blur-md">
-          {recordingError}
-        </div>
-      )}
-
+        ) : <><p className="cm-studio-preview-note">{sound.hasSelection ? originalMonitor.status==='preparing' ? 'Préparation de l’écoute originale…' : originalMonitor.status==='unavailable' ? 'Le volume original sera appliqué au montage; la préécoute de ce volume est limitée.' : 'Écoutez votre son et réglez le volume avant de continuer.' : 'Vérifiez votre vidéo, puis ajoutez sa légende.'}</p>{sound.hasSelection && !sound.ready && <p className="cm-studio-preview-note" role="status">Terminez ou retirez le son sélectionné.</p>}<div className="cm-studio-preview-actions"><button type="button" onClick={retakeVideo}><RotateCcw size={18} />Refaire</button><button type="button" onClick={goToDescriptionPage} disabled={!recordedBlob || (sound.hasSelection && !sound.ready)}>Continuer <ArrowRight size={19} /></button></div></>}
+      </footer>
+      {showSound && <LocalSoundPanel sound={sound} onClose={() => setShowSound(false)} />}
+      {!showSound && sound.error && <div className="cm-studio-sound-warning" role="status">{sound.error}</div>}
       {/* Input file caché */}
       <input
         ref={fileInputRef}

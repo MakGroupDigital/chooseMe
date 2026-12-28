@@ -226,7 +226,7 @@ const WalletPage: React.FC = () => {
         )}
 
         {/* Balance Card avec Logo */}
-        <div className="bg-gradient-to-br from-[#208050] to-[#0A0A0A] rounded-[2rem] p-6 shadow-2xl relative overflow-hidden border border-white/10 mb-8">
+        <div data-theme-surface="media" className="bg-gradient-to-br from-[#208050] to-[#0A0A0A] rounded-[2rem] p-6 shadow-2xl relative overflow-hidden border border-white/10 mb-8">
           {/* Logo CHOOSE en arrière-plan rogné */}
           <div className="absolute top-2 right-2 opacity-30">
             <img 

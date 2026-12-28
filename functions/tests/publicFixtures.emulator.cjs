@@ -1,0 +1,31 @@
+'use strict';
+const assert=require('node:assert/strict');
+const project='demo-chooseme-fixtures';
+if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8789')throw Error('local emulator only');
+const admin=require('firebase-admin');
+admin.initializeApp({projectId:project});
+const db=admin.firestore();
+const {refreshPublicFixtures}=require('../publicFixtures');
+const base='http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents';
+const now=Date.parse('2026-12-28T12:00:00Z');
+const testFixture=[{matchID:1,matchDateTimeUTC:'2026-12-28T15:00:00Z',team1:{teamName:'Synthetic A'},team2:{teamName:'Synthetic B'},matchIsFinished:false}];
+const fakeAuth=uid=>Buffer.from(JSON.stringify({alg:'none',typ:'JWT'})).toString('base64url')+'.'+Buffer.from(JSON.stringify({sub:uid,user_id:uid,aud:project,iss:'https://securetoken.google.com/'+project,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+3600,firebase:{sign_in_provider:'password'}})).toString('base64url')+'.';
+(async()=>{
+ const sentinels={'matches/legacy':{status:'scheduled',externalId:'legacy'},'pronostics/legacy':{status:'pending',match_id:'legacy'},'wallets/legacy':{points:11},'transactions/legacy':{amount:2},'withdrawals/legacy':{status:'pending'}};
+ for(const [p,v] of Object.entries(sentinels))await db.doc(p).set(v);
+ await db.doc('users/test-admin').set({role:'admin'});
+ const r=await refreshPublicFixtures({db,now,fetchImpl:async()=>({ok:true,text:async()=>JSON.stringify(testFixture)})});
+ assert.deepEqual(r,{updated:4,skipped:0,failed:0});
+ for(const [p,v] of Object.entries(sentinels))assert.deepEqual((await db.doc(p).get()).data(),v);
+ async function status(p,method='GET',uid,body){const r=await fetch(base+p,{method,headers:{...(uid?{Authorization:'Bearer '+fakeAuth(uid)}:{}),'Content-Type':'application/json'},body:body&&JSON.stringify(body)});return r.status;}
+ assert.equal(await status('/publicFixtures/bl1'),200);
+ assert.equal(await status('/publicFixtures/other'),403);
+ assert.equal(await status('/publicFixtures'),403);
+ assert.equal(await status('/publicFixtureLeases/bl1'),403);
+ const body={fields:{version:{integerValue:'9'}}};
+ assert.equal(await status('/publicFixtures/bl1','PATCH',undefined,body),403);
+ assert.equal(await status('/publicFixtures/bl1','PATCH','test-admin',body),403);
+ assert.equal(await status('/publicFixtureLeases/bl1','GET','test-admin'),403);
+ assert.equal(await status('/publicFixtures/bl1','DELETE','test-admin'),403);
+ console.log('13/13 emulator assertions PASS: public exact reads, no list/lease/write even admin profile, legacy matches/pronostics/wallet/transactions/withdrawals unchanged');
+})().catch(e=>{console.error(e.name+': '+e.message);process.exitCode=1;}).finally(()=>db.terminate());

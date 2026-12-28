@@ -1,3 +1,4 @@
+import { readFiniteMediaDuration } from '../utils/mediaDuration';
 import { publicShareUrl } from '../services/mediaAuth';
 import React, { useRef, useState, useEffect } from 'react';
 import { Play, Pause, Volume2, VolumeX, Maximize, MoreVertical, Share2, Download, Flag } from 'lucide-react';
@@ -64,16 +65,21 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
     if (!video) return;
 
     const updateTime = () => setCurrentTime(video.currentTime);
-    const updateDuration = () => setDuration(video.duration);
+    const updateDuration = () => setDuration(readFiniteMediaDuration(video) ?? 0);
     const handleEnded = () => setIsPlaying(false);
 
     video.addEventListener('timeupdate', updateTime);
     video.addEventListener('loadedmetadata', updateDuration);
+    video.addEventListener('durationchange', updateDuration);
+    video.addEventListener('progress', updateDuration);
+    updateDuration();
     video.addEventListener('ended', handleEnded);
 
     return () => {
       video.removeEventListener('timeupdate', updateTime);
       video.removeEventListener('loadedmetadata', updateDuration);
+      video.removeEventListener('durationchange', updateDuration);
+      video.removeEventListener('progress', updateDuration);
       video.removeEventListener('ended', handleEnded);
     };
   }, []);
@@ -135,7 +141,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   };
 
   const formatTime = (seconds: number) => {
-    if (isNaN(seconds)) return '0:00';
+    if (!Number.isFinite(seconds)) return '--:--';
     const mins = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
@@ -357,7 +363,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
   return (
     <div 
       ref={containerRef}
-      className={`relative group ${className}`}
+      data-theme-surface="media" className={`relative group ${className}`}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => isPlaying && setShowControls(false)}
     >
@@ -419,7 +425,8 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
             type="range"
             min="0"
             max={duration || 0}
-            value={currentTime}
+            disabled={duration<=0}
+            value={Math.min(currentTime,duration || 0)}
             onChange={handleSeek}
             className="w-full h-1 bg-white/20 rounded-full appearance-none cursor-pointer
               [&::-webkit-slider-thumb]:appearance-none
@@ -436,7 +443,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
               [&::-moz-range-thumb]:border-0
               [&::-moz-range-thumb]:cursor-pointer"
             style={{
-              background: `linear-gradient(to right, #19DB8A 0%, #19DB8A ${(currentTime / duration) * 100}%, rgba(255,255,255,0.2) ${(currentTime / duration) * 100}%, rgba(255,255,255,0.2) 100%)`
+              background: `linear-gradient(to right, #19DB8A 0%, #19DB8A ${duration>0?Math.min(100,(currentTime/duration)*100):0}%, rgba(255,255,255,0.2) ${duration>0?Math.min(100,(currentTime/duration)*100):0}%, rgba(255,255,255,0.2) 100%)`
             }}
           />
         </div>
@@ -471,7 +478,7 @@ const CustomVideoPlayer: React.FC<CustomVideoPlayerProps> = ({
 
             {/* Temps */}
             <span className="text-white text-xs font-medium">
-              {formatTime(currentTime)} / {formatTime(duration)}
+              {formatTime(currentTime)} / {duration>0?formatTime(duration):'--:--'}
             </span>
           </div>
 

@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.env*
+!.env.example
+src-tauri/target/
+**/DerivedData/
+*.ipa
+*.p12
+*.mobileprovision
+*.jks
+*.keystore
+
+.tools/
+
+Livrables/
+
+# Native generated outputs and private signing material
+**/Externals/
+**/.tauri/
+**/xcuserdata/
+**/DerivedData/
+src-tauri/gen/apple/assets/
+*.p8
+*.pfx
+*.aab
+*.apk

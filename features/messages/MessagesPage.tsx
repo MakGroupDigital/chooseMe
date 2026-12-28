@@ -1,3 +1,5 @@
+import { permissionService } from '../../services/permissionService';
+import { capturePermissionPrecheck, type CapturePermission } from '../../utils/chatCapturePermission';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Send, MessageCircle, Paperclip, Mic, Square, Bell, Camera, X, Play, Pause, Lock, Eye, Trash2 } from 'lucide-react';
@@ -149,10 +151,18 @@ const MessagesPage: React.FC = () => {
   const { currentUser, loading: authLoading } = useAuth();
 
   const [conversations, setConversations] = useState<ChatConversationSummary[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(conversationId || null);
+  // The URL is the sole source of conversation selection. A list snapshot
+  // must never implicitly enter (or mark read) the first conversation.
+  const activeConversationId = conversationId || null;
+  const [conversationsOwnerUid, setConversationsOwnerUid] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messagesContext, setMessagesContext] = useState('');
-  const conversationContext = currentUser?.uid && activeConversationId ? currentUser.uid + ':' + activeConversationId : '';
+  const hasAuthorizedConversation = !!currentUser?.uid && conversationsOwnerUid === currentUser.uid
+    && !!activeConversationId && conversations.some(c => c.id === activeConversationId);
+  const conversationContext = hasAuthorizedConversation ? currentUser!.uid + ':' + activeConversationId : '';
+  const capturePermissionContextRef = useRef(conversationContext);
+  capturePermissionContextRef.current = conversationContext;
+  const startingPermissionCaptureRef = useRef(false);
   const [pendingMessages, setPendingMessages] = useState<PendingChatMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -176,25 +186,25 @@ const MessagesPage: React.FC = () => {
   const readingRef = useRef(false);
 
   useEffect(() => {
-    setActiveConversationId(conversationId || null);
-  }, [conversationId]);
-
-  useEffect(() => {
     if (!authLoading && !currentUser) {
       navigate('/login', { replace: true });
     }
   }, [authLoading, currentUser, navigate]);
 
   useEffect(() => {
+    setConversations([]);
+    setConversationsOwnerUid(null);
+    setLoadingConversations(true);
     if (!currentUser) return;
-    const unsub = listenUserConversations(currentUser.uid, (items) => {
+    const uid = currentUser.uid;
+    let cancelled = false;
+    const unsub = listenUserConversations(uid, (items) => {
+      if (cancelled) return;
       setConversations(items);
+      setConversationsOwnerUid(uid);
       setLoadingConversations(false);
-      if (!activeConversationId && items.length > 0) {
-        setActiveConversationId(items[0].id);
-      }
     });
-    return () => unsub();
+    return () => { cancelled = true; unsub(); };
   }, [currentUser?.uid]);
 
   useEffect(() => {
@@ -235,8 +245,8 @@ const MessagesPage: React.FC = () => {
   }, [videoPreviewStream, recordingVideo]);
 
   const activeConversation = useMemo(
-    () => conversations.find((c) => c.id === activeConversationId) || null,
-    [conversations, activeConversationId]
+    () => hasAuthorizedConversation ? conversations.find((c) => c.id === activeConversationId) || null : null,
+    [conversations, activeConversationId, hasAuthorizedConversation]
   );
   const visibleMessages = useMemo(
     () => messagesContext === conversationContext ? messages.filter((m) => !m.expiresAt || m.expiresAt.getTime() > nowTick) : [],
@@ -288,8 +298,8 @@ const MessagesPage: React.FC = () => {
   }, [activeConversationId, currentUser, messages, messagesContext, conversationContext]);
 
   const handleSelectConversation = (id: string) => {
-    setActiveConversationId(id);
-    navigate(`/messages/${id}`);
+    if (conversationsOwnerUid !== currentUser?.uid || !conversations.some(c => c.id === id)) return;
+    navigate(`/messages/${encodeURIComponent(id)}`);
   };
 
   const handleOpenPublicProfile = () => {
@@ -346,15 +356,37 @@ const MessagesPage: React.FC = () => {
     }
   };
 
+  const checkCapturePermission = (kinds: CapturePermission[], current: () => boolean) =>
+    capturePermissionPrecheck(kinds, {
+      inspect: kind => permissionService.inspectPermission(kind),
+      current,
+      chooseSettings: blocked => window.confirm(`${blocked.map(kind => kind === 'camera' ? 'Caméra' : 'Microphone').join(' et ')} : accès bloqué dans les réglages. Ouvrir les réglages pour vérifier les autorisations ?`),
+      openSettings: () => permissionService.openSystemSettings(),
+      settingsUnavailable: () => alert("Ouvrez les réglages de votre appareil ou les autorisations du site dans votre navigateur, puis revenez ici.")
+    });
+
   const toggleAudioRecording = async () => {
-    if (!currentUser || !activeConversationId) return;
+    if (!currentUser || !activeConversationId || startingPermissionCaptureRef.current) return;
     if (recordingAudio && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop();
       setRecordingAudio(false);
       return;
     }
 
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const context = capturePermissionContextRef.current;
+    const current = () => !!context && capturePermissionContextRef.current === context;
+    startingPermissionCaptureRef.current = true;
+    let stream: MediaStream;
+    try {
+      if (!await checkCapturePermission(['microphone'], current)) return;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!current()) { stream.getTracks().forEach(t => t.stop()); return; }
+    } catch(error) {
+      void permissionService.noteCaptureFailure(['microphone'], error);
+      if (current()) alert("Microphone indisponible. Vérifiez les autorisations.");
+      return;
+    } finally { startingPermissionCaptureRef.current = false; }
+
     const recorder = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '' });
     audioChunksRef.current = [];
     mediaRecorderRef.current = recorder;
@@ -382,11 +414,23 @@ const MessagesPage: React.FC = () => {
   };
 
   const startVideoRecording = async () => {
-    if (recordingVideo) return;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1080 }, height: { ideal: 1920 }, facingMode: 'user' },
-      audio: true
-    });
+    if (recordingVideo || startingPermissionCaptureRef.current) return;
+    const context = capturePermissionContextRef.current;
+    const current = () => !!context && capturePermissionContextRef.current === context;
+    startingPermissionCaptureRef.current = true;
+    let stream: MediaStream;
+    try {
+      if (!await checkCapturePermission(['camera','microphone'], current)) return;
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1080 }, height: { ideal: 1920 }, facingMode: 'user' },
+        audio: true
+      });
+      if (!current()) { stream.getTracks().forEach(t => t.stop()); return; }
+    } catch(error) {
+      void permissionService.noteCaptureFailure(['camera','microphone'], error);
+      if (current()) alert("Caméra ou microphone indisponible. Vérifiez les autorisations.");
+      return;
+    } finally { startingPermissionCaptureRef.current = false; }
     videoStreamRef.current = stream;
     setVideoPreviewStream(stream);
 
@@ -529,6 +573,7 @@ const MessagesPage: React.FC = () => {
         {!!activeConversationId && (
           <button
             onClick={() => navigate('/messages')}
+            aria-label="Retour aux conversations"
             className="w-9 h-9 rounded-full bg-white/5 border border-white/10 text-white flex items-center justify-center"
           >
             <ArrowLeft size={16} />
@@ -554,7 +599,7 @@ const MessagesPage: React.FC = () => {
               <p className="text-white/65 text-sm">Aucune conversation pour le moment.</p>
             </div>
           )}
-          {conversations.map((c) => (
+          {(conversationsOwnerUid === currentUser.uid ? conversations : []).map((c) => (
             <button
               key={c.id}
               onClick={() => handleSelectConversation(c.id)}
@@ -573,6 +618,14 @@ const MessagesPage: React.FC = () => {
               </div>
             </button>
           ))}
+        </div>
+      )}
+
+      {!!activeConversationId && !activeConversation && (
+        <div className="text-center px-4 py-10 text-sm text-white/60">
+          {loadingConversations || conversationsOwnerUid !== currentUser.uid
+            ? 'Chargement de la conversation…'
+            : 'Cette conversation n’est pas disponible.'}
         </div>
       )}
 
@@ -755,7 +808,7 @@ const MessagesPage: React.FC = () => {
         </div>
       )}
       {(recordingVideo || recordedVideoUrl) && (
-        <div className="fixed inset-0 z-[120] bg-black/95 p-4 flex flex-col">
+        <div data-theme-surface="media" className="fixed inset-0 z-[120] bg-black/95 p-4 flex flex-col">
           <div className="flex items-center justify-between pb-3">
             <p className="text-white text-sm font-semibold">
               {recordingVideo ? 'Enregistrement vidéo en cours...' : 'Prévisualisation vidéo'}

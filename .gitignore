@@ -49,3 +49,30 @@ scripts/migration-reports/
 
 # Configuration Android officielle à récupérer depuis Firebase localement
 /android/app/google-services.json
+/keystore/
+**/keystore/
+*.jks
+*.keystore
+*.p12
+*.pfx
+/android/keystore.properties
+**/keystore.properties.BACKUP
+**/env.local.backup*
+
+# Local project copies, build outputs and signing material (never commit)
+/.dart_tool/
+/choose-me web app/
+/choosemesite/
+/ios/
+/macos/
+/y/
+*.iml
+**/*.mobileprovision
+**/*.p8
+**/*.ipa
+**/*.aab
+**/*.apk
+**/DerivedData/
+**/xcuserdata/
+**/Externals/
+**/.tauri/

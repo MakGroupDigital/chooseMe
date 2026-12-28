@@ -228,7 +228,7 @@ export async function ensureBrowserNotificationPermission(): Promise<Notificatio
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
   if (Notification.permission === 'granted') return 'granted';
   if (Notification.permission === 'denied') return 'denied';
-  return Notification.requestPermission();
+  return Notification.permission;
 }
 
 export function notifyBrowser(title: string, body: string) {

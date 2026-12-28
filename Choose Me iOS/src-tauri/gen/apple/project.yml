@@ -1,0 +1,100 @@
+# Derived from the official Tauri CLI 2.13.1 iOS XcodeGen template
+# (Apache-2.0 OR MIT), adapted for a simulator-only first validation.
+name: chooseme
+options:
+  bundleIdPrefix: com.mycompany.chooseme
+  deploymentTarget:
+    iOS: "15.0"
+fileGroups: ["../../src"]
+configs:
+  debug: debug
+  release: release
+settingGroups:
+  app:
+    base:
+      PRODUCT_NAME: Choose Me
+      PRODUCT_BUNDLE_IDENTIFIER: com.mycompany.chooseme
+targets:
+  chooseme_iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+      - path: Externals
+        excludes: ["**/*.a"]
+      - path: chooseme_iOS
+      - path: assets
+        buildPhase: resources
+        type: folder
+      - path: LaunchScreen.storyboard
+    info:
+      path: chooseme_iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Choose Me
+        ChooseMeGoogleClientId: 5765431920-ga3uofb4nrp1f69sj7cfmfni82aiu21h.apps.googleusercontent.com
+        ChooseMeGoogleBundleId: com.mycompany.chooseme
+        CFBundleURLTypes:
+          - CFBundleURLSchemes:
+              - com.googleusercontent.apps.5765431920-ga3uofb4nrp1f69sj7cfmfni82aiu21h
+        ChooseMeAppleAuthEnabled: true
+        CFBundleShortVersionString: "1.0.1"
+        CFBundleVersion: "4"
+        LSRequiresIPhoneOS: true
+        UILaunchStoryboardName: LaunchScreen
+        UIRequiredDeviceCapabilities: [arm64, metal]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSCameraUsageDescription: "Filmer vos performances sportives."
+        NSMicrophoneUsageDescription: "Enregistrer le son de vos performances vidéo."
+        NSPhotoLibraryUsageDescription: "Sélectionner les photos et vidéos de votre profil sportif."
+    entitlements:
+      path: chooseme_iOS/chooseme_iOS.entitlements
+      properties:
+        com.apple.developer.applesignin: [Default]
+    scheme:
+      environmentVariables:
+        RUST_BACKTRACE: full
+        RUST_LOG: info
+    settings:
+      base:
+        ENABLE_BITCODE: false
+        ARCHS: [arm64, x86_64]
+        VALID_ARCHS: arm64 x86_64
+        LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)
+        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      groups: [app]
+    dependencies:
+      - framework: libapp.a
+        embed: false
+      - sdk: CoreGraphics.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: AuthenticationServices.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: UIKit.framework
+      - sdk: WebKit.framework
+    preBuildScripts:
+      - script: |
+          export PATH="$HOME/.cargo/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+          cd "$SRCROOT/../../.."
+          if [ "${CHOOSEME_USE_LOCAL_STATIC:-0}" = 1 ]; then
+            case "${PLATFORM_NAME:-}:${ARCHS:-}" in
+              iphonesimulator:x86_64) TEST_ARCH=x86_64 ;;
+              iphoneos:arm64) TEST_ARCH=arm64 ;;
+              *) echo "Architecture non prévue par le build local"; exit 1 ;;
+            esac
+            test -s "$SRCROOT/Externals/$TEST_ARCH/${CONFIGURATION}/libapp.a" || exit 1
+            exit 0
+          fi
+          npm run tauri -- ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:-}" --header-search-paths "${HEADER_SEARCH_PATHS:-}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${ARCHS:?}
+        name: Build Rust Code
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
+          - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a

@@ -166,17 +166,6 @@ const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({ hasBottomNav = fals
     };
   }, [isIOS]);
 
-  const requestNotifications = async () => {
-    if (!('Notification' in window) || Notification.permission !== 'default') return;
-
-    try {
-      const permission = await Notification.requestPermission();
-      setNotificationPermission(permission);
-    } catch (error) {
-      console.warn('Choose-Me notification permission request failed:', error);
-    }
-  };
-
   const installApp = async () => {
     setIsInstalling(true);
     setShowFallback(false);
@@ -188,7 +177,6 @@ const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({ hasBottomNav = fals
     }
 
     if (!installPrompt) {
-      await requestNotifications();
       setShowFallback(true);
       setIsInstalling(false);
       return;
@@ -199,8 +187,7 @@ const PwaInstallBanner: React.FC<PwaInstallBannerProps> = ({ hasBottomNav = fals
       const choice = await installPrompt.userChoice;
 
       if (choice.outcome === 'accepted') {
-        await requestNotifications();
-        setInstallPrompt(null);
+          setInstallPrompt(null);
       } else {
         setShowFallback(true);
       }

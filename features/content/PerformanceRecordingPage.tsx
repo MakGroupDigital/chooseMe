@@ -1,3 +1,9 @@
+import { useOriginalAudioMonitor } from '../../hooks/useOriginalAudioMonitor';
+import { assertLocalVideoCaptureReady, constructLocalVideoRecorder, startLocalVideoRecorder, stopLocalVideoRecorder, cancelLocalVideoRecorder, makeLocalRecordedBlob, validateLocalRecordedBlob, readValidatedLocalVideoInfo } from '../../services/localVideoRecorder';
+import { Music2 } from 'lucide-react';
+import LocalSoundPanel from '../../components/LocalSoundPanel';
+import { useLocalSound } from '../../hooks/useLocalSound';
+import { useVisualViewportStyle } from '../../hooks/useVisualViewportStyle';
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -15,29 +21,45 @@ import { getFirebaseAuth, getFirestoreDb } from '../../services/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { permissionService } from '../../services/permissionService';
 import RightSidebar from '../../components/RightSidebar';
+import '../../styles/create-studio.css';
 
 const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }) => {
   const navigate = useNavigate();
+  const viewport = useVisualViewportStyle();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const animationFrameRef = useRef<number | null>(null);
-  
+
   const [caption, setCaption] = useState('');
   const [uploading, setUploading] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [recording, setRecording] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
+  const validateClipRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const onHidden=()=>{if(document.hidden&&validateClipRef.current){validateClipRef.current.abort();validateClipRef.current=null;setFinalizing(false);setRecordingError('La préparation vidéo a été interrompue. Réessayez.');}};
+    document.addEventListener('visibilitychange',onHidden);
+    return()=>{document.removeEventListener('visibilitychange',onHidden);validateClipRef.current?.abort();cancelLocalVideoRecorder(mediaRecorderRef.current);};
+  }, []);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
+  const [recordingError,setRecordingError]=useState('');
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [showCaptionInput, setShowCaptionInput] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [previewPlaying, setPreviewPlaying] = useState(true);
+  const sound = useLocalSound();
+  const [showSound, setShowSound] = useState(false);
+  const originalMonitor = useOriginalAudioMonitor(recordedBlob,recordedUrl,previewVideoRef,sound.ready,sound.volumeOriginal);
   const [brightness, setBrightness] = useState(100);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const activeStreamRef = useRef<MediaStream | null>(null);
+  const captureGenerationRef = useRef(0);
+  const captureMountedRef = useRef(true);
 
   const isAthlete = userType === UserType.ATHLETE;
 
@@ -54,13 +76,14 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
     return () => clearInterval(interval);
   }, [recording]);
 
-  // Démarrer la caméra automatiquement
+  // Preview existing grants only: no permission prompt on screen entry.
   useEffect(() => {
-    startCamera();
+    let active = true;
+    captureMountedRef.current=true;
+    void Promise.all([permissionService.canAutomaticallyPreview('camera'), permissionService.canAutomaticallyPreview('microphone')]).then(([camera,mic])=>{if(active&&camera&&mic)void startCamera(false);});
     return () => {
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
+      active = false;captureMountedRef.current=false;captureGenerationRef.current++;
+      activeStreamRef.current?.getTracks().forEach(t=>t.stop());activeStreamRef.current=null;
       if (recordedUrl) {
         URL.revokeObjectURL(recordedUrl);
       }
@@ -79,10 +102,14 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
     const timeoutId = window.setTimeout(() => {
       const video = previewVideoRef.current;
       if (!video) return;
+      // A running camera element can retain a stopped srcObject in WebKit/Chromium.
+      // Recorded blob preview must use a clean media element and URL source.
+      if (video.srcObject) video.srcObject = null;
 
       video.currentTime = 0;
-      video.muted = true;
+      video.muted = sound.hasSelection ? sound.volumeOriginal === 0 : true;
       video.load();
+      if (sound.hasSelection) { video.pause(); setPreviewPlaying(false); return; }
       video.play()
         .then(() => setPreviewPlaying(true))
         .catch(() => setPreviewPlaying(false));
@@ -101,26 +128,30 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
       .catch(() => setPreviewPlaying(false));
   };
 
-  const startCamera = async () => {
+  const startCamera = async (explicit = true, facing = cameraFacing) => {
+    const generation=++captureGenerationRef.current;
+    if(!captureMountedRef.current)return;
     try {
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-      }
-      
-      const cameraGranted = await permissionService.requestCamera();
+      activeStreamRef.current?.getTracks().forEach(t=>t.stop());activeStreamRef.current=null;setStream(null);
+
+      if(!explicit&&(!await permissionService.canAutomaticallyPreview('camera')||!await permissionService.canAutomaticallyPreview('microphone')))return;
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
+      const cameraGranted = explicit ? await permissionService.requestCamera() : true;
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
       if (!cameraGranted) {
         alert('Permission caméra refusée. Impossible de filmer.');
         return;
       }
 
-      const micGranted = await permissionService.requestMicrophone();
-      
+      const micGranted = explicit ? await permissionService.requestMicrophone() : true;
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
+
       // Essayer d'abord avec des contraintes flexibles
       let newStream;
       try {
         newStream = await navigator.mediaDevices.getUserMedia({
-          video: { 
-            facingMode: cameraFacing,
+          video: {
+            facingMode: facing,
             width: { ideal: 1920 },
             height: { ideal: 1080 },
             aspectRatio: { ideal: 9/16 }
@@ -128,23 +159,28 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
           audio: micGranted
         });
       } catch (e) {
+        if (!['OverconstrainedError','ConstraintNotSatisfiedError'].includes(String((e as {name?:string})?.name))) throw e;
+        if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
         // Si ça échoue, essayer sans contraintes strictes
         console.warn('Contraintes vidéo échouées, essai sans contraintes:', e);
         newStream = await navigator.mediaDevices.getUserMedia({
-          video: { 
-            facingMode: cameraFacing
+          video: {
+            facingMode: facing
           },
           audio: micGranted
         });
       }
-      
-      setStream(newStream);
+
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current){newStream.getTracks().forEach(t=>t.stop());return;}
+      activeStreamRef.current=newStream;setStream(newStream);
       if (videoRef.current) {
         videoRef.current.srcObject = newStream;
         videoRef.current.play().catch(() => {});
       }
     } catch (e) {
+      await permissionService.noteCaptureFailure(['camera','microphone'],e);
       console.error('Erreur caméra:', e);
+      if(generation!==captureGenerationRef.current||!captureMountedRef.current)return;
       alert("Impossible d'accéder à la caméra. Vérifiez les permissions.");
     }
   };
@@ -159,126 +195,59 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
   };
 
   const startRecording = async () => {
-    if (!stream || !videoRef.current) return;
-
-    chunksRef.current = [];
-    
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    canvas.width = 2160;
-    canvas.height = 3840;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const canvasStream = canvas.captureStream(30);
-
-    stream.getAudioTracks().forEach(track => {
-      canvasStream.addTrack(track);
-    });
-
-    const supportedMimeType = [
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm',
-      'video/mp4'
-    ].find((type) => MediaRecorder.isTypeSupported(type));
-
-    const recorder = new MediaRecorder(canvasStream, supportedMimeType ? {
-      mimeType: supportedMimeType,
-      videoBitsPerSecond: 8000000
-    } : {
-      videoBitsPerSecond: 8000000
-    });
-
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        chunksRef.current.push(e.data);
+    if (!stream) { void startCamera(); return; }
+    if (!videoRef.current || recording || finalizing || mediaRecorderRef.current) return;
+    const generation=captureGenerationRef.current;
+    const owned = () => captureMountedRef.current && generation === captureGenerationRef.current;
+    setRecordingError('');
+    const chunks: Blob[] = []; chunksRef.current = chunks;
+    let recorder: MediaRecorder;
+    try {
+      assertLocalVideoCaptureReady(stream,videoRef.current);
+      const recordable = new MediaStream([...stream.getVideoTracks(),...stream.getAudioTracks().filter(track=>track.enabled)]);
+      recorder = constructLocalVideoRecorder(recordable,{videoBitsPerSecond:4000000});
+    } catch (e) { setRecordingError(e instanceof Error ? e.message : 'Caméra ou format vidéo indisponible. Réessayez.'); return; }
+    recorder.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+    recorder.onstop = async () => {
+      if (!owned()) { stream.getTracks().forEach(t=>t.stop()); return; }
+      setRecording(false); setFinalizing(true);
+      // Final data arrived. Release obsolete camera stream before opening decoder, especially WebKit.
+      stream.getTracks().forEach(track=>track.stop()); if(activeStreamRef.current===stream)activeStreamRef.current=null; setStream(null);
+      if(videoRef.current?.srcObject)videoRef.current.srcObject=null;
+      const controller=new AbortController(); validateClipRef.current?.abort();validateClipRef.current=controller;
+      try {
+        const blob=await validateLocalRecordedBlob(makeLocalRecordedBlob(recorder,chunks),controller.signal);
+        if(!owned()||controller.signal.aborted)return;
+        stream.getTracks().forEach(track=>track.stop()); if(activeStreamRef.current===stream)activeStreamRef.current=null; setStream(null);
+        const url=URL.createObjectURL(blob); setRecordedBlob(blob); setRecordedUrl(url); setRecordingError('');
+        setShowCaptionInput(true);
+      } catch(e) {
+        if(owned()&&!controller.signal.aborted){ stream.getTracks().forEach(track=>track.stop()); if(activeStreamRef.current===stream)activeStreamRef.current=null; setStream(null); setRecordingError(e instanceof Error?e.message:'Vidéo illisible. Recommencez ou importez une vidéo.'); }
+      } finally {
+        if(validateClipRef.current===controller)validateClipRef.current=null;
+        if(mediaRecorderRef.current===recorder)mediaRecorderRef.current=null;
+        if(owned())setFinalizing(false);
       }
     };
-
-    recorder.onstop = () => {
-      const blob = new Blob(chunksRef.current, { type: recorder.mimeType || supportedMimeType || 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      setRecordedBlob(blob);
-      setRecordedUrl(url);
-      setShowCaptionInput(true);
-
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop());
-        setStream(null);
-      }
+    recorder.onerror=()=>{
+      cancelLocalVideoRecorder(recorder); if(mediaRecorderRef.current===recorder)mediaRecorderRef.current=null;
+      if(owned()){ stream.getTracks().forEach(track=>track.stop()); if(activeStreamRef.current===stream)activeStreamRef.current=null; setStream(null);  setRecording(false);setFinalizing(false);setRecordingError('La capture a échoué. Réessayez ou importez une vidéo.'); }
     };
+    try {
+      startLocalVideoRecorder(recorder);mediaRecorderRef.current=recorder;setRecording(true);if(sound.ready)void sound.playSegment(0);
 
-    recorder.start();
-    mediaRecorderRef.current = recorder;
-    setRecording(true);
-
-    const drawFrame = () => {
-      if (!videoRef.current || !ctx || !mediaRecorderRef.current || mediaRecorderRef.current.state !== 'recording') {
-        return;
-      }
-
-      ctx.save();
-
-      const video = videoRef.current;
-      const videoWidth = video.videoWidth;
-      const videoHeight = video.videoHeight;
-      if (!videoWidth || !videoHeight) {
-        animationFrameRef.current = requestAnimationFrame(drawFrame);
-        return;
-      }
-      const canvasWidth = canvas.width;
-      const canvasHeight = canvas.height;
-
-      const videoRatio = videoWidth / videoHeight;
-      const canvasRatio = canvasWidth / canvasHeight;
-
-      let drawWidth, drawHeight, offsetX, offsetY;
-
-      if (videoRatio > canvasRatio) {
-        drawHeight = canvasHeight;
-        drawWidth = canvasHeight * videoRatio;
-        offsetX = (canvasWidth - drawWidth) / 2;
-        offsetY = 0;
-      } else {
-        drawWidth = canvasWidth;
-        drawHeight = canvasWidth / videoRatio;
-        offsetX = 0;
-        offsetY = (canvasHeight - drawHeight) / 2;
-      }
-
-      if (cameraFacing === 'user') {
-        ctx.translate(canvasWidth, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(video, canvasWidth - offsetX - drawWidth, offsetY, drawWidth, drawHeight);
-      } else {
-        ctx.drawImage(video, offsetX, offsetY, drawWidth, drawHeight);
-      }
-
-      ctx.restore();
-
-      animationFrameRef.current = requestAnimationFrame(drawFrame);
-    };
-
-    drawFrame();
+    } catch(e) {cancelLocalVideoRecorder(recorder);mediaRecorderRef.current=null;setRecordingError(e instanceof Error?e.message:'Impossible de démarrer la capture.');}
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-      mediaRecorderRef.current = null;
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-    }
+    const recorder=mediaRecorderRef.current;
+    if(!recorder||recorder.state!=='recording')return;
+    setFinalizing(true);setRecording(false);
+    try{stopLocalVideoRecorder(recorder);}catch(e){cancelLocalVideoRecorder(recorder);mediaRecorderRef.current=null;setFinalizing(false);setRecordingError(e instanceof Error?e.message:'Impossible de finaliser la vidéo.');}
   };
 
   const switchCamera = () => {
-    setCameraFacing((prev) => (prev === 'user' ? 'environment' : 'user'));
-    setTimeout(() => startCamera(), 100);
+    if(recording||finalizing)return;const next=cameraFacing==='user'?'environment':'user';setCameraFacing(next);void startCamera(true,next);
   };
 
   const retakeVideo = () => {
@@ -313,11 +282,13 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
   };
 
   const goToDescriptionPage = () => {
-    if (recordedBlob) {
+    if (recordedBlob && (!sound.hasSelection || sound.ready)) {
+      sound.stopPreview();
       navigate('/video-description', {
         state: {
           videoBlob: recordedBlob,
-          userType: userType
+          userType: userType,
+          soundDraft: sound.ready ? sound.draft : undefined
         }
       });
     }
@@ -375,13 +346,42 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  const openSoundPanel = () => { if (!recording) { previewVideoRef.current?.pause(); sound.stopPreview(); setShowSound(true); } };
+  useEffect(() => {
+    if (recording) { setShowSound(false); }
+    else sound.stopPreview();
+    return () => sound.stopPreview();
+  }, [recording]);
+  useEffect(() => {
+    const video=previewVideoRef.current;
+    if(video && sound.hasSelection)try{video.volume=sound.volumeOriginal;video.muted=sound.volumeOriginal===0}catch{}
+  }, [recordedUrl,sound.hasSelection,sound.volumeOriginal]);
+  const playSoundPreview = async () => {
+    if(!sound.hasSelection){playRecordedPreview();return;}
+    const video=previewVideoRef.current;if(!video)return;
+    if(video.ended)video.currentTime=0;
+    if(!video.paused){video.pause();sound.stopPreview();return;}
+    if(sound.ready)void sound.playSegment(video.currentTime);
+    try {video.volume=sound.volumeOriginal;video.muted=sound.volumeOriginal===0;await video.play();}catch{sound.stopPreview();}
+  };
+
+  if (recordedUrl) return (
+    <div className="cm-studio" ref={viewport.ref} style={viewport.style} data-cm-compact={viewport.compact} data-cm-short={viewport.short} data-cm-mobile={viewport.mobile}>
+      <header className="cm-studio-top"><button type="button" className="cm-studio-icon" aria-label="Retour" onClick={() => navigate(-1)}><X size={22}/></button><div className="cm-studio-top-copy"><h1>Aperçu de la vidéo</h1><p>Étape 2 sur 3 · Vérifier</p><button type="button" className="cm-studio-sound-top" aria-label="Ajouter un son" onClick={openSoundPanel}><Music2 size={14}/><span>{sound.clip ? sound.clip.name : 'Ajouter un son'}</span></button></div><span /></header>
+      <div className="cm-studio-frame-area"><section data-theme-surface="media" className="cm-studio-frame is-preview" aria-label="Aperçu vidéo"><video key="recorded-preview" ref={previewVideoRef} src={recordedUrl} autoPlay={!sound.hasSelection} loop={!sound.hasSelection} muted={sound.hasSelection ? originalMonitor.status==='ready'||sound.volumeOriginal===0 : true} playsInline controls onPlay={() => {setPreviewPlaying(true);if(sound.ready && !sound.playing && !showSound)void sound.playSegment(previewVideoRef.current?.currentTime||0);}} onPause={() => {setPreviewPlaying(false);sound.stopPreview();}} onEnded={()=>sound.stopPreview()} />{!previewPlaying && <button type="button" onClick={() => void playSoundPreview()} className="absolute left-1/2 top-1/2 z-30 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-black shadow-2xl" aria-label="Lire la vidéo enregistrée"><Play size={28} fill="currentColor" /></button>}</section></div>
+      <footer className="cm-studio-dock"><p className="cm-studio-preview-note">{sound.hasSelection&&originalMonitor.status==='unavailable'?'Le volume original sera appliqué au montage; préécoute limitée.':'Vérifiez votre vidéo, puis ajoutez sa légende.'}</p><div className="cm-studio-preview-actions"><button type="button" onClick={retakeVideo}>Refaire</button><button type="button" onClick={goToDescriptionPage} disabled={!recordedBlob || (sound.hasSelection && !sound.ready)}><Check size={19}/>Continuer</button></div></footer>
+      {showSound && <LocalSoundPanel sound={sound} onClose={() => setShowSound(false)} />}
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 bg-black z-50 overflow-hidden">
+    <div ref={viewport.ref} style={viewport.style} data-cm-mobile={viewport.mobile} data-cm-compact={viewport.compact} data-cm-short={viewport.short} data-theme-surface="media" className="cm-legacy-capture fixed inset-0 bg-black z-50 overflow-hidden">
       {/* Vidéo principale - plein écran */}
       <div className="absolute inset-0 w-full h-full bg-black flex items-center justify-center">
         {recordedUrl ? (
           <>
             <video
+              key="recorded-preview"
               ref={previewVideoRef}
               src={recordedUrl}
               className="w-full h-full object-cover"
@@ -406,6 +406,7 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
           </>
         ) : (
           <video
+            key="camera-preview"
             ref={videoRef}
             className="w-full h-full object-cover"
             autoPlay
@@ -417,7 +418,7 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
             }}
           />
         )}
-        
+
         <canvas ref={canvasRef} className="hidden" />
 
         <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/50 pointer-events-none" />
@@ -432,8 +433,7 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
           </button>
 
           {!recordedUrl && (
-            <div className="flex gap-2">
-            </div>
+            <div className="flex gap-2"><button type="button" aria-label="Ajouter un son" className="cm-sound-alternate-top" disabled={recording} onClick={openSoundPanel}><Music2 size={16}/><span>{sound.clip ? sound.clip.name : 'Ajouter un son'}</span></button></div>
           )}
         </div>
 
@@ -461,7 +461,7 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
 
       {/* Barre de navigation verticale - superposée */}
       <div className="absolute right-0 top-0 bottom-0 z-30">
-        <RightSidebar 
+        <RightSidebar
           onSwitchCamera={switchCamera}
           onToggleFlash={() => {}}
           flashEnabled={false}
@@ -484,8 +484,9 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
 
             <button
               onClick={recording ? stopRecording : startRecording}
+              disabled={finalizing || (!recording && sound.hasSelection && !sound.ready)}
               className="relative group"
-              disabled={!stream}
+              aria-label={stream ? 'Enregistrer' : 'Activer la caméra'}
             >
               {recording ? (
                 <div className="w-24 h-24 rounded-full bg-gradient-to-br from-[#19DB8A] to-[#15a86f] shadow-2xl shadow-[#19DB8A]/50 flex items-center justify-center animate-pulse">
@@ -503,6 +504,8 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
         </div>
       )}
 
+      {recordingError && <div role="alert" className="absolute bottom-32 left-4 right-4 bg-black/80 rounded-xl p-3 z-[60] text-white text-sm">{recordingError}</div>}
+      {finalizing && <div role="status" className="absolute top-24 left-1/2 -translate-x-1/2 bg-black/80 rounded-full p-3 z-[60] text-white text-xs">Préparation vidéo…</div>}
       {/* Input file caché */}
       <input
         ref={fileInputRef}
@@ -534,6 +537,7 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
           </div>
         </div>
       )}
+      {showSound && <LocalSoundPanel sound={sound} onClose={() => setShowSound(false)} />}
     </div>
   );
 };

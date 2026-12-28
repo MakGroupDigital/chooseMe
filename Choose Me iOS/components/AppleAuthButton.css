@@ -1,0 +1,38 @@
+/* Scope solely to iOS federated login choices; same box for both providers. */
+.chooseme-ios-social-auth {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  max-width: 320px;
+  min-height: 44px;
+  aspect-ratio: 320 / 52;
+  padding: 0 12px !important;
+  margin-inline: auto;
+  justify-content: center;
+  align-items: center;
+  border-radius: 15px;
+}
+.chooseme-ios-social-auth.chooseme-apple-auth {
+  padding: 0 !important;
+  border: none;
+  background-color: #fff;
+  color: #000;
+  overflow: hidden;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.chooseme-apple-auth img {
+  height: 100%;
+  width: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+.chooseme-apple-auth:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.chooseme-apple-auth:focus-visible {
+  outline: 2px solid #19DB8A;
+  outline-offset: 3px;
+}

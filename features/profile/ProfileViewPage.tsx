@@ -325,7 +325,7 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
   return (
     <div className="min-h-screen bg-[#050505]">
       {/* Header Overlay */}
-      <div className="h-56 bg-gradient-to-br from-[#208050] to-[#0A0A0A] relative overflow-hidden">
+      <div data-theme-surface="media" className="h-56 bg-gradient-to-br from-[#208050] to-[#0A0A0A] relative overflow-hidden">
         {/* Decor */}
         <div className="absolute top-[-10%] right-[-10%] w-64 h-64 bg-white/5 blur-[100px] rounded-full" />
 
@@ -441,7 +441,7 @@ const ProfileViewPage: React.FC<{ user: UserProfile }> = ({ user }) => {
             <div className="choose-profile-module-grid">
               <button type="button" className="choose-profile-module" onClick={() => navigate('/live-match')}>
                 <span className="choose-profile-module-icon"><Trophy size={23} /></span>
-                <span className="choose-profile-module-copy"><strong>Live & Pronostics</strong><small>Matchs et résultats</small></span>
+                <span className="choose-profile-module-copy"><strong>Matchs & résultats</strong><small>Calendriers et scores</small></span>
                 <ChevronRight className="choose-profile-module-arrow" size={18} />
               </button>
               {!isPressAccount && <button type="button" className="choose-profile-module" onClick={() => navigate('/wallet')}>
