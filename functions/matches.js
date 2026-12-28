@@ -248,6 +248,7 @@ exports.syncMatches = functions
   .runWith({ timeoutSeconds: 300, memory: "512MB" })
   .pubsub.schedule("every 10 minutes")
   .onRun(async () => {
+    const sportsStartedAt = Date.now();
     const matches = await fetchAllMatches();
     const stats = { created: 0, updated: 0, unchanged: 0, skipped: 0 };
     for (const m of matches) {
@@ -258,6 +259,16 @@ exports.syncMatches = functions
       }
     }
     console.log(`🔄 Matchs : ${matches.length} reçus`, stats);
+    // Isolated optional sports cache; legacy collection/settlement stays unchanged.
+    if (process.env.CHOOSEME_PUBLIC_FIXTURES_ENABLED === "1") {
+      try {
+        const { optionalPublicFixturesAfterHistory } = require("./publicFixturesExistingSchedule");
+        const sport = await optionalPublicFixturesAfterHistory({db:db(),startedAt:sportsStartedAt});
+        console.log("Public fixture cache", sport);
+      } catch (_) {
+        console.warn("Public fixture cache unavailable");
+      }
+    }
     return null;
   });
 

@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "iosRoot": "Choose Me iOS",
+  "sourceDirectories": [
+    "components",
+    "features",
+    "hooks",
+    "services",
+    "styles",
+    "utils"
+  ],
+  "rootFiles": [
+    "App.tsx",
+    "styles.css",
+    "constants.tsx",
+    "types.ts",
+    "index.tsx"
+  ],
+  "shared": [
+    {
+      "path": "components/BottomNav.tsx",
+      "sha256": "ae74bddc4a8fadf849dfe76d9c98be521d33925df914927b5afd5a6e09223c70"
+    },
+    {
+      "path": "components/Button.tsx",
+      "sha256": "cf48ad4158a7f00abbd5b478102202a0677b7da03b0daa85a2699870293e86aa"
+    },
+    {
+      "path": "components/Icons.tsx",
+      "sha256": "bde92dce8d8c2299637c393ffdf8c2b04d6224c65bfc9fd323da6793cd76e4fb"
+    },
+    {
+      "path": "components/LikeButton.tsx",
+      "sha256": "795ffd8b0297bdd534c196fe02ae1dd193b573a8c352923654db362f21ad0534"
+    },
+    {
+      "path": "components/LocalSoundPanel.tsx",
+      "sha256": "848338b7b9c1e13a5a5dd0522e2352202fab9b123bf5cbd9605371bc32f4d1ed"
+    },
+    {
+      "path": "components/PermissionModal.tsx",
+      "sha256": "1b7f669bed7326e7b9574cc50078105899e23e43d88aa4deb0326216ba7f4f08"
+    },
+    {
+      "path": "components/RightSidebar.tsx",
+      "sha256": "78b8a59d0c391e0cbcec4b6ddf5a0849e08dadc9f8ade57b4e786ffd37c6f202"
+    },
+    {
+      "path": "constants.tsx",
+      "sha256": "acc70b7e0a03558f96701d467c9148f3974f449007d2c0ab5fdf2aca1d06b8a9"
+    },
+    {
+      "path": "features/explorer/NewsEditorial.tsx",
+      "sha256": "b0315024b1a548503e545cd82bbb086d13cd3930a69ef72ae11ebeecb6ef8c50"
+    },
+    {
+      "path": "features/explorer/news-editorial.css",
+      "sha256": "731f92e43a367e863fb446ecc720905a3bc82649610c702b39b5824e1a6323e2"
+    },
+    {
+      "path": "features/home/DashboardRouter.tsx",
+      "sha256": "c136bd6c04e2dcab9ace968f7fc21fb942aa787fefd7d1f69f35256eff599696"
+    },
+    {
+      "path": "features/home/dashboards/AthleteDashboard.tsx",
+      "sha256": "a85fafe7c18980fcfff38c9ffe4d6e8da12dd988c8238dec6e4f27652b0b395e"
+    },
+    {
+      "path": "features/home/dashboards/ClubDashboard.tsx",
+      "sha256": "90b612594a62b6f48accc0aa7cbd203545ad6e3c5def4216e7fb710da32496d2"
+    },
+    {
+      "path": "features/home/dashboards/RecruiterDashboard.tsx",
+      "sha256": "775fa6b8454e22bf62dcce9987eb6817a27e7862ae8c4b259d91a174437ed55b"
+    },
+    {
+      "path": "features/live_match/LiveMatchesPage.tsx",
+      "sha256": "aca614b08277cc123201b5a0646ad37a63c13aebaaa655c0785f6bce9e687594"
+    },
+    {
+      "path": "features/live_match/MatchDetailPage.tsx",
+      "sha256": "8742259bd2d2b3526e53c1cecc8a4bc8dce72d4ceb9e4ab13230820ee75295f8"
+    },
+    {
+      "path": "features/live_match/MyPredictionsPage.tsx",
+      "sha256": "60fc89ee2b362fcf0271423827d80c5ac58434e5462e4217fc709645e8e57b28"
+    },
+    {
+      "path": "features/live_match/SportsFixtureDetailPage.tsx",
+      "sha256": "f3b93a6bb11dc9047daffe4662647e41b8021d706aa95dde8cf6749a65ef9b6a"
+    },
+    {
+      "path": "features/notifications/NotificationsPage.tsx",
+      "sha256": "0733ed11b4f5a86db786020fa347d3dd7d971265b9ee6880b4eeea2d75d99e1e"
+    },
+    {
+      "path": "features/onboarding/SplashPage.tsx",
+      "sha256": "b4b81487ed77b7e7fa944ad5ab5d8951203745bd8ef10c5b734cc2a1c47765ac"
+    },
+    {
+      "path": "features/profile/BecomeAthletePage.tsx",
+      "sha256": "222a6f104e3ce7bdc5731636ce7d1fe50363a698574486a28d0236ed26799494"
+    },
+    {
+      "path": "features/wallet/WalletPage.tsx",
+      "sha256": "295e55253fc2bf51944093ca3d4b6eafa4462173a04e1ac80152658ab26bdb74"
+    },
+    {
+      "path": "hooks/useLike.ts",
+      "sha256": "2f10e3ddcfea938b6f723114272b09d0fd0ec68a2b929de627261e5d96ab94af"
+    },
+    {
+      "path": "hooks/useLocalSound.ts",
+      "sha256": "3cb24b2e0ae39d44f8c72e7a305d5d06159e65638419ed896a3100a9a264154d"
+    },
+    {
+      "path": "hooks/useOriginalAudioMonitor.ts",
+      "sha256": "fc96efe488221aa18a600d3f3d1b774375ff3e4ff8f88bcb38a6fb72b2f786af"
+    },
+    {
+      "path": "hooks/useVisualViewportStyle.ts",
+      "sha256": "f6484072de24220142e7ded4c08c4d0c418bc01fdf9c7e06c4129aa106077c8b"
+    },
+    {
+      "path": "index.tsx",
+      "sha256": "0882db1520043c785ed2274ceaf0d34e9aa4dd81f997ff3ca724ae795c39aeb7"
+    },
+    {
+      "path": "services/appSettingsService.ts",
+      "sha256": "39968c209c081105dfb6b6ce809128becc984f425af80ceea5a926f2d4081afa"
+    },
+    {
+      "path": "services/cityService.ts",
+      "sha256": "4c58d7e073f55e3bd09b5905cf57ece191eeb7d0b3413f54de3144a8c40fbb21"
+    },
+    {
+      "path": "services/feedAlgorithm.ts",
+      "sha256": "25cc91157db483b018fa178c9449aa101ab98ff546b502d0358662aa65b9afe0"
+    },
+    {
+      "path": "services/feedPreferences.ts",
+      "sha256": "afbcec5d7e440f50d210273a076f1b02cf292a1e002ac3b75cac67703259abd0"
+    },
+    {
+      "path": "services/feedPreloader.ts",
+      "sha256": "8fa1da7f352306b247ae47ad34f21c88bfea6b2f867a21a4d1f5ae0a14328e47"
+    },
+    {
+      "path": "services/followService.ts",
+      "sha256": "66f8fda6299ce449dbae66f3dd6b731ce5b7da561d56f211def71f8c74f26f14"
+    },
+    {
+      "path": "services/geminiService.ts",
+      "sha256": "7e01ab7c97942da08eb3c462c41fdcdf6d7b378e003094207c74708f91a537b5"
+    },
+    {
+      "path": "services/imageUploadService.ts",
+      "sha256": "0436f35b200f7f12296264077ecc1bec3ee64f6e96b266b38e2e0e59f12cb9cc"
+    },
+    {
+      "path": "services/likeService.ts",
+      "sha256": "d37d38f42bf750e0ac5c356825ae7f2fa9e91fea154da518b2721a7f5b357e81"
+    },
+    {
+      "path": "services/liveMatchService.ts",
+      "sha256": "143c9c84619658df90e4eb6e86166e41b73bcdc3d2616d8ed4ddb0a040c288ec"
+    },
+    {
+      "path": "services/localMusicBrowser.ts",
+      "sha256": "68e9cad4f276903bbe977a2adb3594c8d591302eba2b6804984bff888c96cd77"
+    },
+    {
+      "path": "services/localVideoRecorder.ts",
+      "sha256": "6ff0cb1011d02075ec82ef039269e70e1800b7d2a852d73dabf1cad96a266390"
+    },
+    {
+      "path": "services/notificationService.ts",
+      "sha256": "fa86b1385132b21bd79a911c2e9bd597b7abc99549a477f5ef50b85fd0fc4b74"
+    },
+    {
+      "path": "services/privateContactService.ts",
+      "sha256": "3e135051104d2c06859dfc272bb51fa21e016d68f11fbe9c69f77524c9d62fdb"
+    },
+    {
+      "path": "services/publicFixturesService.ts",
+      "sha256": "3a212a5a6badf1177c9da940f0b35c67930d13332d24d8f11c32ce3b45d1de67"
+    },
+    {
+      "path": "services/talentService.ts",
+      "sha256": "35454c61d760cf85b26cf5e23109fbd8cc562be45b20e1f5e2838b6da4b3ac70"
+    },
+    {
+      "path": "services/walletService.ts",
+      "sha256": "6c209ee584693bd8c933432dece55052f49bbac0c7d6deaeebae17d3a2153c7d"
+    },
+    {
+      "path": "styles/create-studio.css",
+      "sha256": "fc5ffc6f7acb03f764b28c862ba1b362e13687c010d949f3c9b064d7a69e7496"
+    },
+    {
+      "path": "styles/feed-redesign.css",
+      "sha256": "ade3fd20119c5256c2beb1b22c333e26a87b4605d7a516af0a5e6824ea8df403"
+    },
+    {
+      "path": "styles/likeButton.css",
+      "sha256": "c65bd9f8c3200ac4950c989da91e98027daff07d8f77c8d9afad8060b1f7e6d6"
+    },
+    {
+      "path": "styles/publish-video.css",
+      "sha256": "b039a400d1b52a9a28a608bb1d31d669481441e58666d6857ce3ac832407c56f"
+    },
+    {
+      "path": "types.ts",
+      "sha256": "dbbffccff80cb8e198f19a3827fe0628d55c262f35a24a614e41cbb70460f5c8"
+    },
+    {
+      "path": "utils/authErrors.ts",
+      "sha256": "3532affd88fff5e5a7001f4ae1a42893e68ca427f77a81580aec304adbc45669"
+    },
+    {
+      "path": "utils/chatCapturePermission.ts",
+      "sha256": "dbc227942a3f07b22b58432dc0133c5670b4300a57919eebae41bf1813307a65"
+    },
+    {
+      "path": "utils/engagement.ts",
+      "sha256": "1e711a36417262145324d17b425a55778efa6dcd9b33c6758cc1e1f96dd0d373"
+    },
+    {
+      "path": "utils/likes.ts",
+      "sha256": "e5644e0f7667e4023c9b04ca6f6097d0ede9778a94e4bc3608f0f05d7f7b64dc"
+    },
+    {
+      "path": "utils/mediaDuration.ts",
+      "sha256": "e8ab59507baa3b946bba8bdc8e287bb4868af4ee2f68f36465469964bfc186fa"
+    },
+    {
+      "path": "utils/phoneCountries.ts",
+      "sha256": "12554cf79c6e47b37b1f546875f661e6ded8d5f0faf9a42dcec285a0547fcee8"
+    },
+    {
+      "path": "utils/sportsData.ts",
+      "sha256": "557e15990203bbb0f5dd915c9c3494a00c6e5c1f90a9627834e4a083187e2180"
+    },
+    {
+      "path": "utils/storedMedia.ts",
+      "sha256": "c564cc580553b70a5ef8f0ed66f687b9f5ce61f7c07dac6553cfa5d92e30b42a"
+    },
+    {
+      "path": "utils/userType.ts",
+      "sha256": "dc6ae7f3905b15b7bc868358b11733b9a738703eca947775022b985c15e6dc9c"
+    }
+  ],
+  "overlays": [
+    {
+      "path": "App.tsx",
+      "reason": "Navigation, shell, bootstrap et auth native iOS; révision manuelle."
+    },
+    {
+      "path": "components/CustomVideoPlayer.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "components/PwaInstallBanner.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "components/ReportSheet.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/admin/AdminDashboardPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/auth/LoginPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/content/CreateContentPage.tsx",
+      "reason": "Studio avec capture/mix/permission et quarantaine iOS; préserver les flows natifs."
+    },
+    {
+      "path": "features/content/PerformanceRecordingPage.tsx",
+      "reason": "Studio avec capture/mix/permission et quarantaine iOS; préserver les flows natifs."
+    },
+    {
+      "path": "features/content/SharedVideoPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/content/VideoDescriptionPage.tsx",
+      "reason": "Studio avec capture/mix/permission et quarantaine iOS; préserver les flows natifs."
+    },
+    {
+      "path": "features/explorer/ExplorerPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/explorer/ReportageDetailPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/home/HomeChoosePage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/home/dashboards/PressDashboard.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/messages/MessagesPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/onboarding/ModernOnboardingPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/onboarding/OnboardingChooseTypePage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/onboarding/OnboardingCreateAccountPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/profile/AthletePublicProfilePage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/profile/ProfileEditPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/profile/ProfileViewPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "features/profile/SettingsPage.tsx",
+      "reason": "Divergence existante Web/iOS (partage, navigation, interface ou conformité); fusion manuelle requise."
+    },
+    {
+      "path": "hooks/usePermissions.ts",
+      "reason": "Autorisations et comportement natif spécifique."
+    },
+    {
+      "path": "services/adminService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/chatService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/commentService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/devicePermissionAdapter.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/feedService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/firebase.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/googleAuthService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/localMusicService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/mediaAuth.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/moderationService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/performanceService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/permissionService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/reportageService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "services/shareService.ts",
+      "reason": "Contrat plateforme, auth/permissions, politique ou média; divergence existante à auditer avant mutualisation."
+    },
+    {
+      "path": "styles.css",
+      "reason": "Styles spécifiques WKWebView/insets Apple; conserver les deux variantes."
+    },
+    {
+      "path": "styles/local-sound.css",
+      "reason": "Styles spécifiques WKWebView/insets Apple; conserver les deux variantes."
+    }
+  ],
+  "platformOnly": [
+    {
+      "path": "components/AppleAuthButton.css",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "components/AppleAuthButton.tsx",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "features/admin/ComplianceQueues.tsx",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/accountDeletionContract.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/accountDeletionService.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/appleDeletionCandidate.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/complianceService.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/localMusicNativeAndroid.ts",
+      "platform": "web-android",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/mediaUploadContract.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/moderationContract.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "services/moderationQueueService.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "utils/authPublicProfile.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    },
+    {
+      "path": "utils/iosDevice.ts",
+      "platform": "ios",
+      "reason": "Implémentation native ou contrat spécifique à la plateforme."
+    }
+  ]
+}

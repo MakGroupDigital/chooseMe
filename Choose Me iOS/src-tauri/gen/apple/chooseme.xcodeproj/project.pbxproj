@@ -179,18 +179,18 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		"TEMP_BF97B1B1-3409-46A5-AA71-2DE3C54AC15F" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
-			sourceTree = "<group>";
-		};
-		"TEMP_E92EA9FA-1328-45B7-9F66-B2B012B86B16" /* arm64 */ = {
+		"TEMP_539F23D4-BB1C-43D2-9519-2F5588920557" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_E66C6D89-7D33-4D5C-95C4-1FE6CA7E7113" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */

@@ -33,10 +33,18 @@ private func photoStatus(_ value: PHAuthorizationStatus) -> String {
 }
 private final class ChooseMePermissionsPlugin: Plugin {
  @objc public func status(_ invoke: Invoke) {
+  // SwiftRs builds the plugin's library for iOS 13, even though the app requires 15.
+  // Query the OS read-only status on both code paths; never request broad library access.
+  let photoAuthorization: PHAuthorizationStatus
+  if #available(iOS 14.0, *) {
+   photoAuthorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+  } else {
+   photoAuthorization = PHPhotoLibrary.authorizationStatus()
+  }
   invoke.resolve(DevicePermissionStatus(
     camera: captureStatus(AVCaptureDevice.authorizationStatus(for: .video)),
     microphone: captureStatus(AVCaptureDevice.authorizationStatus(for: .audio)),
-    storage: photoStatus(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
+    storage: photoStatus(photoAuthorization),
     location: "unsupported", notifications: "unsupported"))
  }
  @objc public func openSettings(_ invoke: Invoke) {
