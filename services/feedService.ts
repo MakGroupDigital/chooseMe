@@ -1,3 +1,4 @@
+import { isModerationHidden } from './moderationContract';
 import { hasOwnLike, normalizeLikeCount } from '../utils/likes';
 import { collectionGroup, getDocs, getDoc, doc } from 'firebase/firestore';
 import { getFirestoreDb, getFirebaseAuth } from './firebase';
@@ -251,6 +252,7 @@ export async function fetchVideoFeed(options?: {
 
       for (const docSnap of performancesSnap.docs) {
         const data = docSnap.data() as any;
+        if (isModerationHidden(data)) continue;
 
         const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;
@@ -306,6 +308,7 @@ export async function fetchVideoFeed(options?: {
 
       for (const docSnap of publicationSnap.docs) {
         const data = docSnap.data() as any;
+        if (isModerationHidden(data)) continue;
 
         const videoUrl = safeGetVideoUrl(data, docSnap.ref.path);
         if (!videoUrl) continue;

@@ -12,9 +12,10 @@ export function isModerationHidden(data: Record<string, unknown>): boolean {
     || data.deleted === true || data.hidden === true;
 }
 export function canonicalReportPath(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 520) return null;
-  return /^(users|user)\/[A-Za-z0-9_-]{1,128}\/(publication|performances)\/[A-Za-z0-9_-]{1,128}$/.test(value)
-    || /^reportage\/[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
+  if (typeof value !== 'string' || value.length > 1024) return null;
+  const base = '(?:(?:users|user)/[A-Za-z0-9_-]{1,128}/(?:publication|performances)/[A-Za-z0-9_-]{1,128}|reportage/[A-Za-z0-9_-]{1,128})';
+  const nested = '(?:/comments/[A-Za-z0-9_-]{1,128}(?:/replies/[A-Za-z0-9_-]{1,128})?)?';
+  return new RegExp('^'+base+nested+'$').test(value) ? value : null;
 }
 export function validReportId(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;

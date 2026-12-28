@@ -1,3 +1,4 @@
+import { isModerationHidden } from '../../services/moderationContract';
 import { normalizeLikeCount } from '../../utils/likes';
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -68,6 +69,7 @@ const SharedVideoPage: React.FC = () => {
 
         if (docSnap) {
           const data = docSnap.data();
+          if (isModerationHidden(data)) { setError('Vidéo indisponible'); setLoading(false); return; }
           const videoUrl = getVideoUrl(data);
 
           if (!videoUrl) {

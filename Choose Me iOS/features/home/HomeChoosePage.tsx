@@ -62,6 +62,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
   const [likedBurstPostId, setLikedBurstPostId] = useState<string | null>(null);
   const likedBurstTimer = useRef<number | null>(null);
   const [reportPost, setReportPost] = useState<FeedPost | null>(null);
+  const [reportComment, setReportComment] = useState<{id:string; userId:string; userName:string; docPath:string}|null>(null);
   const [blockedUsers, setBlockedUsers] = useState<Set<string>>(() => getBlockedUsers());
 
   const userId = currentUser?.uid || '';
@@ -1064,6 +1065,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
                       </div>
                     </div>
                     <p className="text-white/80 text-xs mt-0.5">{c.text}</p>
+                    {userId && c.userId !== userId && activeCommentsPost?.docPath && !c.id.startsWith("local-") && <button type="button" className="text-[10px] text-white/55" onClick={() => setReportComment({...c, docPath:activeCommentsPost.docPath+"/comments/"+c.id})}>Signaler le commentaire</button>}
                     {Boolean(c.replies?.length) && (
                       <div className="mt-2 space-y-2 border-l border-white/10 pl-3">
                         {(c.replies || []).map((reply) => (
@@ -1083,6 +1085,7 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
                                 <span className="text-[9px] text-white/28">{reply.createdAt}</span>
                               </div>
                               <p className="mt-0.5 text-[11px] leading-snug text-white/72">{reply.text}</p>
+                              {userId && reply.userId !== userId && activeCommentsPost?.docPath && !reply.id.startsWith("local-") && <button type="button" className="text-[10px] text-white/55" onClick={() => setReportComment({...reply, docPath:activeCommentsPost.docPath+"/comments/"+c.id+"/replies/"+reply.id})}>Signaler la réponse</button>}
                             </div>
                           </div>
                         ))}
@@ -1151,13 +1154,13 @@ const HomeChoosePage: React.FC<{ userType: UserType; profileSport?: string }> = 
       )}
 
       <ReportSheet
-        open={!!reportPost}
-        onClose={() => setReportPost(null)}
+        open={!!reportPost || !!reportComment}
+        onClose={() => {setReportPost(null);setReportComment(null);const blocked=getBlockedUsers(userId);setComments(prev=>prev.filter(c=>!blocked.has(c.userId)).map(c=>({...c,replies:c.replies?.filter(r=>!blocked.has(r.userId))})));}}
         reporterId={userId}
-        targetUserId={reportPost?.userId}
-        targetUserName={reportPost?.userName}
-        contentId={reportPost?.id}
-        contentPath={reportPost?.docPath}
+        targetUserId={reportComment?.userId ?? reportPost?.userId}
+        targetUserName={reportComment?.userName ?? reportPost?.userName}
+        contentId={reportComment?.id ?? reportPost?.id}
+        contentPath={reportComment?.docPath ?? reportPost?.docPath}
         contentUrl={reportPost?.url}
       />
     </div>

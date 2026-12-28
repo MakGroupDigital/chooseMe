@@ -1,3 +1,5 @@
+import { isModerationHidden } from './moderationContract';
+import { getBlockedUsers } from './moderationService';
 import { submitModerationReview } from './moderationQueueService';
 import { isIOSCompliance } from './complianceService';
 import {
@@ -47,7 +49,9 @@ export async function fetchComments(docPath: string): Promise<PostComment[]> {
   const snap = await getDocs(q);
   const uid = getFirebaseAuth().currentUser?.uid;
 
-  return Promise.all(snap.docs.map(async (d) => {
+  const blocked = getBlockedUsers(uid);
+  const visible = (data: Record<string, unknown>) => !isModerationHidden(data) && (typeof data.userId !== 'string' || !blocked.has(data.userId));
+  return Promise.all(snap.docs.filter(d => visible(d.data())).map(async (d) => {
     const data = d.data() as any;
     const createdAt =
       data.createdAt && data.createdAt.toDate
@@ -57,7 +61,7 @@ export async function fetchComments(docPath: string): Promise<PostComment[]> {
     let replies: PostCommentReply[] = [];
     try {
       const repliesSnap = await getDocs(query(collection(d.ref, 'replies'), orderBy('createdAt', 'asc')));
-      replies = repliesSnap.docs.map((replyDoc) => {
+      replies = repliesSnap.docs.filter(d => visible(d.data())).map((replyDoc) => {
         const replyData = replyDoc.data() as any;
         const replyCreatedAt =
           replyData.createdAt && replyData.createdAt.toDate

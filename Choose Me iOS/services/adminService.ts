@@ -617,7 +617,8 @@ export async function reviewAdminReport(reportId: string, decision: 'dismissed' 
       const contentRef = doc(db,path);
       const content = await tx.get(contentRef);
       if (!content.exists()) throw new Error('Contenu introuvable.');
-      const owner = path.startsWith('user') ? path.split('/')[1] : content.data()?.reporterId || content.data()?.authorId;
+      const nested = /\/comments\/[^/]+(?:\/replies\/[^/]+)?$/.test(path);
+      const owner = nested ? content.data()?.userId : path.startsWith('user') ? path.split('/')[1] : content.data()?.reporterId || content.data()?.authorId;
       if (!owner || d.target_user_id && d.target_user_id !== owner) throw new Error('Auteur du contenu incohérent.');
       if (getFirebaseAuth().currentUser !== session) throw new Error('Session modifiée.');
       tx.update(contentRef, { status:'masqué', moderationStatus:'masqué', moderatedAt:serverTimestamp() });

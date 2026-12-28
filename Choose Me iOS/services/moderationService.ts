@@ -47,7 +47,7 @@ export async function submitReport(input: ReportInput): Promise<'saved'> {
   if (target === session.uid && !path) throw new Error('Signalement non autorisé.');
   // Canonical media paths determine the owner; do not let a caller assign
   // another user's ID to a performance/publication.
-  if (path && path.startsWith('user') && target && path.split('/')[1] !== target) throw new Error('Auteur du contenu invalide.');
+  if (path && path.startsWith('user') && path.split('/').length === 4 && target && path.split('/')[1] !== target) throw new Error('Auteur du contenu invalide.');
   // Report URLs are never required; omit tokenized media links altogether.
   if (getFirebaseAuth().currentUser !== session) throw new Error('Session modifiée.');
   await addDoc(collection(getFirestoreDb(), 'reports'), {

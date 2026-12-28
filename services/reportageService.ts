@@ -1,3 +1,4 @@
+import { isModerationHidden } from './moderationContract';
 import { hasStoredMedia } from '../utils/storedMedia';
 import { likePost, unlikePost } from './likeService';
 import { likeIdentity, normalizeLikeCount } from '../utils/likes';
@@ -424,6 +425,7 @@ export async function fetchReportages(throwOnError = false): Promise<ReportageIt
     const dates = new Map<string, number>();
     snap.forEach((docSnap) => {
       const data = docSnap.data() as any;
+      if (isModerationHidden(data)) return;
       const videoUrl = getString(data.video, data.videoUrl, data.cloudinaryUrl, data.secure_url);
       const imageUrl = getString(data.image, data.imageUrl, data.coverUrl, data.thumbnailUrl, data.photoUrl);
       const mediaType = getMediaType(data, videoUrl, imageUrl);

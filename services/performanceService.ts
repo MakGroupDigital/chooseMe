@@ -1,3 +1,4 @@
+import { isModerationHidden } from './moderationContract';
 import { hasStoredMedia } from '../utils/storedMedia';
 import { hasOwnLike, normalizeLikeCount } from '../utils/likes';
 import { mediaAuthHeaders, mediaApiUrl, validateSignedUpload } from './mediaAuth';
@@ -296,6 +297,7 @@ export async function getUserPerformanceVideos(userId: string): Promise<Performa
 
     allDocs.forEach((docSnap) => {
       const data = docSnap.data() as any;
+          if (isModerationHidden(data)) return;
       const key = String(data?.videoUrl || docSnap.id);
       if (seen.has(key)) return;
       seen.add(key);
@@ -351,6 +353,7 @@ export function listenToPerformanceVideos(
         const videos: PerformanceVideo[] = [];
         snap.forEach((doc) => {
           const data = doc.data() as any;
+          if (isModerationHidden(data)) return;
           videos.push({
             id: doc.id,
             userId: data.userId,

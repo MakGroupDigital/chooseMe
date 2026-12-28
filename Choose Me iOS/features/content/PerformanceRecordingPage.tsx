@@ -78,12 +78,12 @@ const PerformanceRecordingPage: React.FC<{ userType: UserType }> = ({ userType }
     return () => clearInterval(interval);
   }, [recording]);
 
-  useEffect(() => {
-    const openSoundPanel = () => { if (!recording && !finalizing) { previewVideoRef.current?.pause();sound.stopPreview();setShowSound(true); } };
+  const openSoundPanel = () => { if (!recording && !finalizing) { previewVideoRef.current?.pause();sound.stopPreview();setShowSound(true); } };
   useEffect(()=>{if(recording)setShowSound(false);else sound.stopPreview();return ()=>sound.stopPreview();},[recording]);
   useEffect(()=>{const v=previewVideoRef.current;if(v&&sound.hasSelection&&!originalMonitor.helper.current)try{v.volume=sound.volumeOriginal;v.muted=sound.volumeOriginal===0}catch{}},[recordedUrl,sound.hasSelection,sound.volumeOriginal]);
   const playSoundPreview=async()=>{if(!sound.hasSelection){playRecordedPreview();return;}const v=previewVideoRef.current;if(!v)return;if(v.ended)v.currentTime=0;if(sound.ready)void sound.playSegment(v.currentTime);try{if(originalMonitor.helper.current)await originalMonitor.helper.current.play(sound.volumeOriginal);else await v.play();}catch{sound.stopPreview();}};
-  if (recordedUrl) return () => URL.revokeObjectURL(recordedUrl);
+  useEffect(() => {
+    if (recordedUrl) return () => URL.revokeObjectURL(recordedUrl);
   }, [recordedUrl]);
 
   useEffect(() => {

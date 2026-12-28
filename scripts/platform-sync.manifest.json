@@ -406,6 +406,10 @@
     {
       "path": "styles/local-sound.css",
       "reason": "Styles spécifiques WKWebView/insets Apple; conserver les deux variantes."
+    },
+    {
+      "path": "services/moderationContract.ts",
+      "reason": "Filtrage partagé; chemins de signalement commentaires/réponses ajoutés côté iOS."
     }
   ],
   "platformOnly": [
@@ -451,11 +455,6 @@
     },
     {
       "path": "services/mediaUploadContract.ts",
-      "platform": "ios",
-      "reason": "Implémentation native ou contrat spécifique à la plateforme."
-    },
-    {
-      "path": "services/moderationContract.ts",
       "platform": "ios",
       "reason": "Implémentation native ou contrat spécifique à la plateforme."
     },

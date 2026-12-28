@@ -39,7 +39,7 @@ targets:
               - com.googleusercontent.apps.5765431920-ga3uofb4nrp1f69sj7cfmfni82aiu21h
         ChooseMeAppleAuthEnabled: true
         CFBundleShortVersionString: "1.0.1"
-        CFBundleVersion: "5"
+        CFBundleVersion: "6"
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]

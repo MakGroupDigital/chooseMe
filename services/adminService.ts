@@ -1,3 +1,4 @@
+import { combineDeletionIntakes, isAccountDeletionTicket } from './adminDeletionContract.mjs';
 import { mediaAuthHeaders, mediaApiUrl } from './mediaAuth';
 import {
   addDoc,
@@ -6,6 +7,11 @@ import {
   deleteDoc,
   doc,
   getDocs,
+  getDocsFromServer,
+  documentId,
+  orderBy,
+  startAt,
+  endAt,
   getDoc,
   getCountFromServer,
   where,
@@ -63,6 +69,7 @@ export interface AdminDashboardData {
     open: number;
     urgent: number;
     items: Array<{ id: string; subject: string; userName: string; status: string; priority: string }>;
+    deletionIntake: { items: Array<{ id: string; state: string }>; available: boolean; limited: boolean };
   };
   predictions: {
     count: number;
@@ -198,6 +205,8 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     pendingWithdrawalsCount,
     partnersSnap,
     supportSnap,
+    deletionSourceSnap,
+    deletionPrefixSnap,
     predictionsSnap
   ] = await Promise.all([
     safeGetDocs(collection(db, 'users')),
@@ -210,6 +219,8 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     getCountFromServer(query(collection(db, 'withdrawals'), where('status', '==', 'pending'))).then(r => r.data().count).catch(() => null),
     safeGetDocs(query(collection(db, 'partnerships'), limit(40))),
     safeGetDocs(query(collection(db, 'supportTickets'), limit(50))),
+    getDocsFromServer(query(collection(db, 'supportTickets'), where('source', '==', 'account-deletion'), limit(100))).catch(() => null),
+    getDocsFromServer(query(collection(db, 'supportTickets'), orderBy(documentId()), startAt('account-deletion-'), endAt('account-deletion-\uf8ff'), limit(100))).catch(() => null),
     safeGetDocs(query(collection(db, 'adminPredictions'), limit(80)))
   ]);
 
@@ -316,7 +327,7 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     };
   });
 
-  const supportItems = (supportSnap?.docs || []).map((docSnap: any) => {
+  const supportItems = (supportSnap?.docs || []).filter((snapshot) => !isAccountDeletionTicket(snapshot.id, snapshot.data().source)).map((docSnap: any) => {
     const data = docSnap.data() as any;
     return {
       id: docSnap.id,
@@ -326,6 +337,14 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
       priority: getString(data?.priority, data?.urgence, 'normal')
     };
   });
+
+  if (getFirebaseAuth().currentUser?.uid !== currentUid) throw new Error('Session administrateur modifiée.');
+  const deletionDocs = (snapshot: typeof deletionSourceSnap) => (snapshot?.docs || []).map(item => ({ id: item.id, data: item.data() }));
+  const deletionIntake = {
+    items: combineDeletionIntakes(deletionDocs(deletionSourceSnap), deletionDocs(deletionPrefixSnap)),
+    available: !!deletionSourceSnap && !!deletionPrefixSnap,
+    limited: deletionSourceSnap?.size === 100 || deletionPrefixSnap?.size === 100
+  };
 
   const predictionItems: AdminPrediction[] = (predictionsSnap?.docs || []).map((docSnap: any) => {
     const data = docSnap.data() as any;
@@ -358,7 +377,8 @@ export async function fetchAdminDashboardData(): Promise<AdminDashboardData> {
     support: {
       open: supportItems.filter((item) => !['fermé', 'closed', 'résolu', 'resolved'].includes(item.status.toLowerCase())).length,
       urgent: supportItems.filter((item) => ['urgent', 'haute', 'high'].includes(item.priority.toLowerCase())).length,
-      items: supportItems
+      items: supportItems,
+      deletionIntake
     },
     predictions: {
       count: predictionItems.length,

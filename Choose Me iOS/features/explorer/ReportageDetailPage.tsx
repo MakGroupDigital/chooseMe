@@ -25,6 +25,7 @@ const ReportageDetailPage: React.FC = () => {
   const [item, setItem] = useState<ReportageItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [showReport, setShowReport] = useState(false);
+  const [reportComment, setReportComment] = useState<{id:string;userId:string;userName:string;docPath:string}|null>(null);
   const [currentUserId, setCurrentUserId] = useState('');
   const [isLiked, setIsLiked] = useState(false);
   const [isFollowingMedia, setIsFollowingMedia] = useState(false);
@@ -434,6 +435,7 @@ const ReportageDetailPage: React.FC = () => {
                       </button>
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-white/75">{comment.text}</p>
+                    {currentUserId && comment.userId !== currentUserId && item.docPath && <button type="button" className="text-[10px] text-white/55" onClick={() => setReportComment({...comment,docPath:item.docPath+"/comments/"+comment.id})}>Signaler le commentaire</button>}
                   </div>
                   <button
                     onClick={() => {
@@ -454,6 +456,7 @@ const ReportageDetailPage: React.FC = () => {
                             <span className="text-[9px] text-white/28">{reply.createdAt}</span>
                           </div>
                           <p className="mt-0.5 text-[11px] leading-relaxed text-white/68">{reply.text}</p>
+                          {currentUserId && reply.userId !== currentUserId && item.docPath && <button type="button" className="text-[10px] text-white/55" onClick={() => setReportComment({...reply,docPath:item.docPath+"/comments/"+comment.id+"/replies/"+reply.id})}>Signaler la réponse</button>}
                         </div>
                       ))}
                     </div>
@@ -519,10 +522,11 @@ const ReportageDetailPage: React.FC = () => {
           </div>
         </section>
       </div>
-      <ReportSheet open={showReport} onClose={() => {
-        setShowReport(false);
+      <ReportSheet open={showReport || !!reportComment} onClose={() => {
+        setShowReport(false);setReportComment(null);
+        const blocked=getBlockedUsers(currentUserId);setComments(prev=>prev.filter(c=>!blocked.has(c.userId)).map(c=>({...c,replies:c.replies?.filter(r=>!blocked.has(r.userId))})));
         if (getBlockedUsers().has(item.reporterId)) navigate('/explorer', { replace: true });
-      }} reporterId={currentUserId} targetUserId={item.reporterId} targetUserName={item.reporter} contentId={item.id} contentPath={item.docPath}/>
+      }} reporterId={currentUserId} targetUserId={reportComment?.userId ?? item.reporterId} targetUserName={reportComment?.userName ?? item.reporter} contentId={reportComment?.id ?? item.id} contentPath={reportComment?.docPath ?? item.docPath}/>
     </div>
   );
 };
