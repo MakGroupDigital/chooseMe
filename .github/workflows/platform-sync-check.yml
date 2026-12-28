@@ -1,0 +1,22 @@
+name: Verify platform source synchronization
+# No push, pull_request, schedule, deployments or package installation.
+# Deliberate manual dispatch only; uses the account's existing Actions allowance.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify script syntax and isolated fixtures
+        run: |
+          node --version
+          node --check scripts/sync-platform-ui.mjs
+          node --test tests/platform-sync.test.mjs
+      - name: Verify exact shared source hashes
+        run: node scripts/sync-platform-ui.mjs --check
